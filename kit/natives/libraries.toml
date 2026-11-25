@@ -1,0 +1,8 @@
+# The compiled libraries the kit knows, one per line: how their version reads
+# in the binary, their CPE (vendor:product, which Grype finds their CVEs by)
+# and their licence by version, only when it is known for sure. An example
+# is required: a test checks that the pattern reads its version.
+# A library out of this table falls back to the version in its file name.
+openssl = { pattern = 'OpenSSL (\d+\.\d+\.\d+[a-z]{0,2}) +\d{1,2} \w{3} \d{4}', cpe = "openssl:openssl", licences = { "3" = "Apache-2.0", "0" = "OpenSSL" }, example = "OpenSSL 3.5.9 29 Sep 2026", example_version = "3.5.9" }
+cyrus-sasl = { pattern = 'Cyrus SASL[\x00-\x20]{1,16}(\d+\.\d+\.\d+)', cpe = "cyrusimap:cyrus-sasl", example = "Cyrus SASL\u0000\u0000\u00002.1.26", example_version = "2.1.26" }
+krb5 = { pattern = 'KRB5_BRAND: krb5-(\d+\.\d+(?:\.\d+)?)', cpe = "mit:kerberos_5", example = "KRB5_BRAND: krb5-1.22.2-final 1.22.2 20260129", example_version = "1.22.2" }

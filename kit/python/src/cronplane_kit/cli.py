@@ -5,13 +5,17 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import os
 import sys
 import tempfile
+from collections import Counter
 from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .natives import Identification, Inventory, inventory, load_rules, loaded_paths
+from .natives_sbom import cyclonedx, licence_sbom
 from .plan import NO_PLAN, Level, Plan, PlanError
 from .report import Report, ReportError
 from .run import Outcome, Runner, runner
@@ -247,7 +251,20 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     checking.add_argument("--from", dest="number", help="the number of the version before (X.Y.Z)")
     checking.add_argument("--to", dest="next_number", help="the number of the version checked")
+    listing = commands.add_parser(
+        "natives", help="list the compiled libraries an environment ships and its tests load"
+    )
+    listing.add_argument("environment", type=Path, help="the packages the action runs with")
+    listing.add_argument(
+        "--traces", type=Path, action="append", default=[], help="LD_DEBUG files (repeatable)"
+    )
+    listing.add_argument("--sbom", type=Path, required=True, help="the SBOM of every library")
+    listing.add_argument(
+        "--licences", type=Path, required=True, help="the SBOM of the known licences, for grant"
+    )
     args = parser.parse_args(argv)
+    if args.command == "natives":
+        sys.exit(_natives(args.environment, args.traces, args.sbom, args.licences))
     if args.previous is None and (args.number or args.next_number):
         parser.error("--from and --to are the numbers around --previous")
     config = Config.from_environment(os.environ)
@@ -270,3 +287,32 @@ def main(argv: Sequence[str] | None = None) -> None:
         )
         ok = check(ctx, runner(os.environ), steps=steps, version=args.version)
     sys.exit(0 if ok else 1)
+
+
+def _natives(environment: Path, traces: list[Path], sbom: Path, licences: Path) -> int:
+    try:
+        rules = load_rules(KIT / "natives" / "libraries.toml")
+        loaded = sorted({path for folder in traces for path in loaded_paths(folder)})
+        found = inventory(environment, rules, loaded)
+        sbom.write_text(json.dumps(cyclonedx(found), indent=2), encoding="utf-8")
+        licences.write_text(json.dumps(licence_sbom(found), indent=2), encoding="utf-8")
+    except (StepError, OSError) as e:
+        print(f"✗ natives: {e}", file=sys.stderr)
+        return 1
+    print(f"natives: {_said(found)}")
+    return 0
+
+
+def _said(found: Inventory) -> str:
+    """What an inventory holds, in one line."""
+    kinds = Counter(lib.identity.identification for lib in found.libraries)
+    whole = kinds[Identification.PATTERN] + kinds[Identification.SBOM]
+    unchecked = sum(1 for lib in found.libraries if lib.identity.licence is None)
+    loaded = sum(1 for lib in found.libraries if lib.loaded)
+    return (
+        f"{len(found.libraries)} compiled libraries: {whole} with its version, "
+        f"{kinds[Identification.FILE_NAME]} with the version of its file name only "
+        f"(CVEs not checked), {kinds[Identification.NONE]} unidentified; "
+        f"{unchecked} with a licence not checked; {loaded} loaded by the tests; "
+        f"{len(found.outside)} loaded from out of the packages"
+    )
