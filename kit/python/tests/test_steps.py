@@ -243,3 +243,49 @@ def test_prepare_takes_from_the_network_what_the_tests_need_and_runs_none(ctx: C
     assert all(PYTEST in c.argv and PYTEST_COV in c.argv for c in tools)
     assert [c.env["UV_PROJECT_ENVIRONMENT"].rsplit("-", 1)[1] for c in tools] == ["3.12", "3.13"]
     assert list(Step).index(Step.PREPARE) < list(Step).index(Step.UNIT)
+
+
+@pytest.mark.parametrize(
+    ("step", "level"), [(Step.UNIT, "unit"), (Step.INTEGRATION, "integration")]
+)
+def test_the_tests_of_the_language_trace_the_libraries_they_load(
+    ctx: Context, step: Step, level: str
+) -> None:
+    commands = STEPS[step](ctx)
+    folder = str(ctx.work / "traces" / level)
+    starts = [list(c.argv) for c in commands if c.argv[0] in ("rm", "mkdir")]
+    assert starts == [["rm", "-rf", folder], ["mkdir", "-p", folder]]
+    runs = [c for c in commands if "pytest" in c.argv]
+    assert runs
+    assert all(c.env["LD_DEBUG"] == "libs" for c in runs)
+    assert all(c.env["LD_DEBUG_OUTPUT"] == f"{folder}/trace" for c in runs)
+
+
+def test_natives_lists_the_libraries_and_checks_the_known_licences(ctx: Context) -> None:
+    (ctx.work / "traces" / "unit").mkdir(parents=True)
+    sync, listing, grant = STEPS[Step.NATIVES](ctx)
+    assert "--no-dev" in sync.argv
+    assert sync.env["UV_PROJECT_ENVIRONMENT"] == str(ctx.work / "env-run")
+    assert list(listing.argv) == [
+        sys.executable,
+        "-m",
+        "cronplane_kit",
+        "natives",
+        str(ctx.work / "env-run"),
+        "--traces",
+        str(ctx.work / "traces" / "unit"),
+        "--sbom",
+        str(ctx.work / "natives.cdx.json"),
+        "--licences",
+        str(ctx.work / "natives-licences.cdx.json"),
+    ]
+    assert list(grant.argv) == [
+        str(KIT / "licences" / "grant.sh"),
+        str(ctx.work / "natives-licences.cdx.json"),
+        str(ctx.action),
+    ]
+
+
+def test_the_sbom_of_the_natives_goes_where_it_is_asked(ctx: Context, tmp_path: Path) -> None:
+    _, listing, _ = STEPS[Step.NATIVES](replace(ctx, natives=tmp_path / "kept.cdx.json"))
+    assert listing.argv[listing.argv.index("--sbom") + 1] == str(tmp_path / "kept.cdx.json")

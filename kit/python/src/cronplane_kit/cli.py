@@ -218,6 +218,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     checking.add_argument("--version", help="one version of the matrix (a CI job), else all")
     checking.add_argument("--sbom", type=Path, help="keep the SBOM of the licences step there")
     checking.add_argument(
+        "--natives", type=Path, help="keep the SBOM of the compiled libraries there"
+    )
+    checking.add_argument(
         "--step",
         action="append",
         choices=[s.value for s in Step],
@@ -278,6 +281,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             kit=KIT,
             work=Path(work),
             sbom=sbom,
+            natives=Path(args.natives).resolve() if args.natives else None,
             services=Services(args.services),
             sheet=Path(args.sheet).resolve() if args.sheet else None,
             results=Path(args.results).resolve() if args.results else None,

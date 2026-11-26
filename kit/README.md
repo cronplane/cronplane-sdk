@@ -28,6 +28,7 @@ The steps run in order. The first failure stops them and shows its output.
 | `licences` | The SBOM (Syft, SPDX) of what the action installs at run time, checked by grant against `licences/grant.yaml`. |
 | `e2e` | `cronplane test --level e2e`: the test flows that need doubles only. An action has one test flow at least (`tests/flows/<name>.yaml` with a `test:` block). |
 | `integration` | With the services the integration flows name: `docker compose -f tests/compose.yaml up -d --wait <services>`, then the tests of the language marked `integration` (what they cover is added to what `unit` covered, and the action's coverage threshold applies to the sum; without `unit` before it in the same check, every test runs here), then `cronplane test --level integration`, then `docker compose … down -v`, whatever failed. A service that does not start fails the step: a test is never skipped. |
+| `natives` | The compiled libraries what the action installs at run time ships (`.so` files, and what a package's own SBOM declares, PEP 770), and which of them its tests loaded: `unit` and `integration` run with `LD_DEBUG=libs`, which glibc answers with the libraries each process loads. The SBOM of these libraries (CycloneDX) is kept (`--natives <file>`); grant checks the licences that are known, with the same policy and exceptions as `licences`. See [Compiled libraries](#compiled-libraries). |
 | `regression` | With `--previous <folder of the version before>`: `cronplane action compare` lists what the contract changes and the lowest version number that may carry it, then `cronplane test --previous` runs the test flows of the version before against the action, with the services of the `tests/compose.yaml` of that version. A flow that `tests/retired.yaml` of the action sets apart does not run. `--from` is the number of the version before, `--to` the number of the version checked: a number too low for the changes of contract is refused. Without `--previous`, the step says `not provided`. `previous.sh <repository> <folder>` finds the version before from the git tags `vX.Y.Z` of the repository (the highest under the commit checked out, or under its own tag), checks it out in the folder and prints these arguments; the workflows of this repository call it. |
 
 The levels say what they ran: `✓ e2e: 2 flows`, `✓ integration: 1 flow, services: postgres`, or `not provided` for a level the action has no flow of.
@@ -46,7 +47,7 @@ bun ts/src/cli.ts check path/to/action                  # every Bun version of t
 bun ts/src/cli.ts check path/to/action --version 1.4    # one entry of the matrix (a CI job)
 ```
 
-The same steps, for Bun: `lockfile` (each dependency of `package.json` with an upper bound: `^1.2.0`, `~1.2.0`, `>=0.1.1 <1.0.0`; then `bun install --frozen-lockfile`), `types` (tsc, strict, the kit's configuration over the action's files), `cronplane` (the same check of `requires.cronplane`, asked to the library the `lockfile` step installed), `lint` (ESLint `strictTypeChecked` and security rules, `ts/rules/eslint.config.js`), `prepare` (`bun install --frozen-lockfile` and each Bun version of the matrix, through mise), `unit` (`bun test --coverage` on each Bun version, through `mise exec bun@X`; `[test] coverageThreshold` in `bunfig.toml` is required), `audit` (`bun audit --production` fails on a known advisory; `bun audit` then says those of the development tools, without failing), `licences` (on a `--production` install of the lockfile), `e2e`, `integration` (the services, then the integration flows, then the stop of the services), `regression` (the same as for Python).
+The same steps, for Bun: `lockfile` (each dependency of `package.json` with an upper bound: `^1.2.0`, `~1.2.0`, `>=0.1.1 <1.0.0`; then `bun install --frozen-lockfile`), `types` (tsc, strict, the kit's configuration over the action's files), `cronplane` (the same check of `requires.cronplane`, asked to the library the `lockfile` step installed), `lint` (ESLint `strictTypeChecked` and security rules, `ts/rules/eslint.config.js`), `prepare` (`bun install --frozen-lockfile` and each Bun version of the matrix, through mise), `unit` (`bun test --coverage` on each Bun version, through `mise exec bun@X`; `[test] coverageThreshold` in `bunfig.toml` is required), `audit` (`bun audit --production` fails on a known advisory; `bun audit` then says those of the development tools, without failing), `licences` (on a `--production` install of the lockfile), `e2e`, `integration` (the services, then the integration flows, then the stop of the services), `natives` (on the same production install, with the Python identifier of the kit: a machine of the checks has `uv`), `regression` (the same as for Python).
 
 A test of the language that needs a service is in a file named `*.integration.test.ts`. Bun has no mark for it and does not add a coverage to another, so the two steps share the work this way: `unit` runs the other test files, without coverage; `integration` runs every test with coverage, under the threshold, with the test values of the integration flows in the environment. The tests that need no service run twice. An action without such a file keeps its threshold on `unit`. There is no `format` step: no formatter is decided for TypeScript.
 
@@ -64,6 +65,21 @@ some-package  # why it is accepted, who reviewed it, when
 ```
 
 The SBOM is kept: it is published with the version of the action.
+
+## Compiled libraries
+
+A wheel or an npm package may ship compiled libraries of its own (OpenSSL, libpq, krb5…) that no package index lists. The `natives` step finds them and says what is known of each:
+
+1. the SBOM the package ships (`*.dist-info/sboms/*.json`, PEP 770): name, version, licence, CPE or purl;
+2. else a line of `natives/libraries.toml`: the pattern of its version in the binary, its CPE (Grype finds its CVEs by it) and its licence by version, when it is known for sure;
+3. else the version in its file name (`libpq-e9b5c9ac.so.5.18`): the library's own number, not the release of its project, so its CVEs are not checked;
+4. else nothing: the library is unidentified.
+
+A module of the package itself (`*.cpython-*.so`, `*.abi3.so`, `*.node`) is the package's code, which `audit` and `licences` check: it is listed only when a known library is linked in it. A library the tests loaded from out of every package (the system's, or the image's in a container) is listed apart. A library of a package the action does not run with (a test tool) is left out.
+
+Each line of `natives/libraries.toml` has an example, and a test checks that its pattern reads the version of its example. To add a library, propose a line with a real example taken from the binary, its CPE as NVD writes it, and its licence only if you are sure of it.
+
+The step alone is `uv run --project python cronplane-kit natives <installed packages> [--traces <folder>]… --sbom <file> --licences <file>`.
 
 ## Packages from git
 

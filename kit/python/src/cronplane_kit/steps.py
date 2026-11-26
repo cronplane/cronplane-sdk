@@ -42,6 +42,7 @@ class Step(StrEnum):
     LICENCES = "licences"
     E2E = "e2e"
     INTEGRATION = "integration"
+    NATIVES = "natives"
     REGRESSION = "regression"
 
 
@@ -143,6 +144,8 @@ class Context:
     sheet: Path | None = None
     #: Where how the steps ended is kept as JSON, for who writes the sheet itself.
     results: Path | None = None
+    #: Where the SBOM of the compiled libraries goes (else the work directory).
+    natives: Path | None = None
 
 
 def tool(name: str, *args: str) -> list[str]:
@@ -287,14 +290,29 @@ def sheet(ctx: Context, ended: dict[Step, Ended]) -> Command:
     )
 
 
+def traces(ctx: Context, level: str) -> Path:
+    """Where the tests of one level write the libraries they load (`LD_DEBUG`)."""
+    return ctx.work / "traces" / level
+
+
+def _fresh(ctx: Context, folder: Path) -> list[Command]:
+    """A folder emptied of what an earlier check left in it."""
+    return [
+        Command(["rm", "-rf", str(folder)], ctx.action),
+        Command(["mkdir", "-p", str(folder)], ctx.action),
+    ]
+
+
 def _pytest(
     ctx: Context,
     version: str,
     *args: str,
+    traced: Path,
     env: dict[str, str] | None = None,
     passes: tuple[int, ...] = (0,),
 ) -> Command:
-    """pytest with coverage on one version, with the test tools the kit pins."""
+    """pytest with coverage on one version, with the test tools the kit pins;
+    glibc writes the libraries it loads in `traced`."""
     return Command(
         [
             "uv",
@@ -316,6 +334,8 @@ def _pytest(
         ctx.action,
         {
             **(env or {}),
+            "LD_DEBUG": "libs",
+            "LD_DEBUG_OUTPUT": str(traced / "trace"),
             "UV_PROJECT_ENVIRONMENT": str(environment(ctx, version)),
             "COVERAGE_FILE": str(coverage_data(ctx, version)),
         },
@@ -366,10 +386,11 @@ def unit(ctx: Context) -> list[Command]:
             "level: integration) names its service, or the test is never run"
         )
     floor = () if alone else ("--cov-fail-under=0",)
-    commands: list[Command] = []
+    traced = traces(ctx, "unit")
+    commands = _fresh(ctx, traced)
     for version in ctx.versions:
         commands.append(_sync(ctx, version))
-        commands.append(_pytest(ctx, version, "-m", "not integration", *floor))
+        commands.append(_pytest(ctx, version, "-m", "not integration", *floor, traced=traced))
     return commands
 
 
@@ -466,20 +487,62 @@ def integration(ctx: Context) -> list[Command]:
     commands: list[Command] = []
     if ctx.services is Services.START:
         commands.append(Command([*compose, "up", "-d", "--wait", *ctx.plan.services], ctx.action))
+    traced = traces(ctx, "integration")
+    commands.extend(_fresh(ctx, traced))
     for version in ctx.versions:
         commands.append(_sync(ctx, version))
         if coverage_data(ctx, version).is_file():
             # An action may have integration flows and no marked test: the sum is still measured.
             marked = ("-m", "integration", "--cov-append")
             commands.append(
-                _pytest(ctx, version, *marked, env=values, passes=(0, NO_TEST_COLLECTED))
+                _pytest(
+                    ctx, version, *marked, traced=traced, env=values, passes=(0, NO_TEST_COLLECTED)
+                )
             )
         else:
-            commands.append(_pytest(ctx, version, env=values))
+            commands.append(_pytest(ctx, version, traced=traced, env=values))
     commands.append(_cronplane_test(ctx, Level.INTEGRATION))
     if ctx.services is Services.START:
         commands.append(Command([*compose, "down", "-v"], ctx.action, when=When.ALWAYS))
     return commands
+
+
+def natives(ctx: Context) -> list[Command]:
+    """The compiled libraries what the action installs at run time ships, and
+    which of them the tests loaded; grant checks the licences that are known."""
+    installed = ctx.work / "env-run"
+    licences = ctx.work / "natives-licences.cdx.json"
+    loaded = [
+        word
+        for folder in sorted((ctx.work / "traces").glob("*"))
+        if folder.is_dir()
+        for word in ("--traces", str(folder))
+    ]
+    return [
+        Command(
+            ["uv", "sync", "--frozen", "--no-dev", "--python", _newest(ctx)],
+            ctx.action,
+            {"UV_PROJECT_ENVIRONMENT": str(installed)},
+        ),
+        Command(
+            [
+                sys.executable,
+                "-m",
+                "cronplane_kit",
+                "natives",
+                str(installed),
+                *loaded,
+                "--sbom",
+                str(ctx.natives or ctx.work / "natives.cdx.json"),
+                "--licences",
+                str(licences),
+            ],
+            ctx.action,
+        ),
+        Command(
+            [str(ctx.kit / "licences" / "grant.sh"), str(licences), str(ctx.action)], ctx.action
+        ),
+    ]
 
 
 def regression(ctx: Context) -> list[Command]:
@@ -525,6 +588,7 @@ STEPS = {
     Step.LICENCES: licences,
     Step.E2E: e2e,
     Step.INTEGRATION: integration,
+    Step.NATIVES: natives,
     Step.REGRESSION: regression,
 }
 

@@ -191,7 +191,7 @@ function validate(ctx: Context, run: Runner, say: (line: string) => void): Repor
 /** The command line; the exit code it ends with. */
 export function main(argv: readonly string[], environment: Readonly<Record<string, string | undefined>>): number {
   const usage =
-    "usage: cronplane-kit-ts check <action> [--version X] [--step S]… [--sbom FILE] [--services start|running] [--previous FOLDER [--from X.Y.Z] [--to X.Y.Z]] [--sheet FILE] [--results FILE] [--work FOLDER]";
+    "usage: cronplane-kit-ts check <action> [--version X] [--step S]… [--sbom FILE] [--natives FILE] [--services start|running] [--previous FOLDER [--from X.Y.Z] [--to X.Y.Z]] [--sheet FILE] [--results FILE] [--work FOLDER]";
   const { positionals, values } = parseArgs({
     args: [...argv],
     allowPositionals: true,
@@ -199,6 +199,7 @@ export function main(argv: readonly string[], environment: Readonly<Record<strin
       version: { type: "string" },
       step: { type: "string", multiple: true },
       sbom: { type: "string" },
+      natives: { type: "string" },
       services: { type: "string" },
       previous: { type: "string" },
       sheet: { type: "string" },
@@ -255,7 +256,8 @@ export function main(argv: readonly string[], environment: Readonly<Record<strin
   }
   try {
     const sbom = values.sbom === undefined ? {} : { sbom: resolve(values.sbom) };
-    const ctx: Context = { action: resolve(folder), cronplane, kit: KIT, work, versions: [], plan: NO_PLAN, services, ...sbom, ...previous, ...(values.sheet === undefined ? {} : { sheet: resolve(values.sheet) }), ...(values.results === undefined ? {} : { results: resolve(values.results) }) };
+    const natives = values.natives === undefined ? {} : { natives: resolve(values.natives) };
+    const ctx: Context = { action: resolve(folder), cronplane, kit: KIT, work, versions: [], plan: NO_PLAN, services, ...sbom, ...natives, ...previous, ...(values.sheet === undefined ? {} : { sheet: resolve(values.sheet) }), ...(values.results === undefined ? {} : { results: resolve(values.results) }) };
     return check(ctx, runner(environment), { steps, ...(values.version === undefined ? {} : { version: values.version }) }) ? 0 : 1;
   } finally {
     if (kept === undefined) {

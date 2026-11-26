@@ -4,7 +4,7 @@
  * action's files).
  */
 
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { StepError } from "./errors.ts";
@@ -13,7 +13,7 @@ import { flowsOf, type Level, type Plan, variables } from "./plan.ts";
 import { checkSources } from "./sources.ts";
 
 /** The steps, in the order they run; the same as the Python adapter's. */
-export const STEPS = ["validate", "lockfile", "types", "cronplane", "lint", "prepare", "unit", "audit", "licences", "e2e", "integration", "regression"] as const;
+export const STEPS = ["validate", "lockfile", "types", "cronplane", "lint", "prepare", "unit", "audit", "licences", "e2e", "integration", "natives", "regression"] as const;
 export type Step = (typeof STEPS)[number];
 
 /** A program and its arguments (never a shell line), its directory, the variables added. */
@@ -84,6 +84,8 @@ export interface Context {
   readonly sheet?: string;
   /** Where how the steps ended is kept as JSON, for who writes the sheet itself. */
   readonly results?: string;
+  /** Where the SBOM of the compiled libraries goes (else the work directory). */
+  readonly natives?: string;
 }
 
 /** How a step ended, as the sheet reads it: `not_run` when the checks stopped before it, or it was not asked. */
@@ -127,8 +129,33 @@ function tsconfig(ctx: Context): readonly [string, string] {
 
 export type Build = (ctx: Context) => readonly Command[];
 
-function bunTest(ctx: Context, version: string, args: readonly string[], env: Readonly<Record<string, string>> = {}): Command {
-  return { argv: ["mise", "exec", `bun@${version}`, "--", "bun", "test", ...args], cwd: ctx.action, env };
+/** `bun test` on one Bun version; glibc writes the libraries it loads in the traces of `level`. */
+function bunTest(ctx: Context, version: string, level: Level | "unit", args: readonly string[], env: Readonly<Record<string, string>> = {}): Command {
+  return {
+    argv: ["mise", "exec", `bun@${version}`, "--", "bun", "test", ...args],
+    cwd: ctx.action,
+    env: { ...env, LD_DEBUG: "libs", LD_DEBUG_OUTPUT: join(traces(ctx, level), "trace") },
+  };
+}
+
+/** Where the tests of one level write the libraries they load (`LD_DEBUG`). */
+function traces(ctx: Context, level: Level | "unit"): string {
+  return join(ctx.work, "traces", level);
+}
+
+/** The traces of a level, emptied of what an earlier check left in them. */
+function fresh(ctx: Context, level: Level | "unit"): readonly Command[] {
+  return [
+    { argv: ["rm", "-rf", traces(ctx, level)], cwd: ctx.action },
+    { argv: ["mkdir", "-p", traces(ctx, level)], cwd: ctx.action },
+  ];
+}
+
+/** The production install of the lockfile, where the licences and the compiled libraries are read. */
+function production(ctx: Context): Command {
+  const folder = join(ctx.work, "production");
+  const copy = (name: string): readonly [string, string] => [join(folder, name), read(ctx.action, name)];
+  return { argv: ["bun", "install", "--production", "--frozen-lockfile"], cwd: folder, writes: [copy("package.json"), copy("bun.lock")] };
 }
 
 /** Where the tests of one version say what they covered, for the sheet. */
@@ -252,14 +279,14 @@ const builds: Readonly<Record<Step, Build>> = {
     coverageFloor(ctx.action);
     const { unit, integration } = testFiles(ctx.action);
     if (integration.length === 0) {
-      return ctx.versions.map((version) => bunTest(ctx, version, measured(ctx, version)));
+      return [...fresh(ctx, "unit"), ...ctx.versions.map((version) => bunTest(ctx, version, "unit", measured(ctx, version)))];
     }
     if (flowsOf(ctx.plan, "integration").length === 0) {
       throw new StepError(
         `${integration[0] ?? ""} needs a service: an integration flow (tests/flows, level: integration) names it, or the test is never run`,
       );
     }
-    return unit.length === 0 ? [] : ctx.versions.map((version) => bunTest(ctx, version, unit));
+    return unit.length === 0 ? [] : [...fresh(ctx, "unit"), ...ctx.versions.map((version) => bunTest(ctx, version, "unit", unit))];
   },
   audit: (ctx) => {
     // `bun audit` knows the registry only.
@@ -271,21 +298,13 @@ const builds: Readonly<Record<Step, Build>> = {
       { argv: ["bun", "audit"], cwd: ctx.action, onFailure: "report" },
     ];
   },
-  licences: (ctx) => {
-    const production = join(ctx.work, "production");
-    const copy = (name: string): readonly [string, string] => [join(production, name), read(ctx.action, name)];
-    return [
-      {
-        argv: ["bun", "install", "--production", "--frozen-lockfile"],
-        cwd: production,
-        writes: [copy("package.json"), copy("bun.lock")],
-      },
-      {
-        argv: [join(ctx.kit, "licences", "check.sh"), join(production, "node_modules"), ctx.action, ctx.sbom ?? join(ctx.work, "sbom.spdx.json")],
-        cwd: ctx.action,
-      },
-    ];
-  },
+  licences: (ctx) => [
+    production(ctx),
+    {
+      argv: [join(ctx.kit, "licences", "check.sh"), join(ctx.work, "production", "node_modules"), ctx.action, ctx.sbom ?? join(ctx.work, "sbom.spdx.json")],
+      cwd: ctx.action,
+    },
+  ],
   e2e: (ctx) => {
     if (ctx.plan.flows.length === 0) {
       throw new StepError("an action has one test flow at least: tests/flows/<name>.yaml with a test: block");
@@ -301,16 +320,38 @@ const builds: Readonly<Record<Step, Build>> = {
     const tests =
       testFiles(ctx.action).integration.length === 0
         ? []
-        : ctx.versions.map((version) => bunTest(ctx, version, measured(ctx, version), variables(ctx.plan)));
+        : ctx.versions.map((version) => bunTest(ctx, version, "integration", measured(ctx, version), variables(ctx.plan)));
+    const traced = tests.length === 0 ? [] : fresh(ctx, "integration");
     const flows = [...tests, cronplaneTest(ctx, "integration")];
     if (ctx.services === "running") {
-      return flows;
+      return [...traced, ...flows];
     }
     const compose = ["docker", "compose", "-f", join(ctx.action, "tests", "compose.yaml")];
     return [
+      ...traced,
       { argv: [...compose, "up", "-d", "--wait", ...ctx.plan.services], cwd: ctx.action },
       ...flows,
       { argv: [...compose, "down", "-v"], cwd: ctx.action, when: "always" },
+    ];
+  },
+  // What the production install ships, and which of it the tests loaded; grant checks the licences known.
+  natives: (ctx) => {
+    const licences = join(ctx.work, "natives-licences.cdx.json");
+    const folder = join(ctx.work, "traces");
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- a folder of the check's own directory
+    const levels = existsSync(folder) ? readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort() : [];
+    return [
+      production(ctx),
+      {
+        argv: [
+          "uv", "run", "--project", join(ctx.kit, "python"), "cronplane-kit", "natives", join(ctx.work, "production"),
+          ...levels.flatMap((level) => ["--traces", join(folder, level)]),
+          "--sbom", ctx.natives ?? join(ctx.work, "natives.cdx.json"),
+          "--licences", licences,
+        ],
+        cwd: ctx.action,
+      },
+      { argv: [join(ctx.kit, "licences", "grant.sh"), licences, ctx.action], cwd: ctx.action },
     ];
   },
   // The contracts first: a number too low for their changes stops before any flow runs.
