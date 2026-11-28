@@ -32,4 +32,10 @@ if [ -f "$exceptions" ]; then
 	done < "$exceptions"
 fi
 
-grant check -c "$config" "$sbom"
+# grant refuses an OR as soon as one alternative is refused: the kit keeps
+# the first alternative the policy allows, in a copy (the SBOM kept is
+# the one written).
+chosen=$(mktemp)
+trap 'rm -f "$config" "$chosen"' EXIT
+uv run --quiet --project "$kit/../python" cronplane-kit choose "$sbom" --policy "$kit/grant.yaml" --out "$chosen"
+grant check -c "$config" "$chosen"

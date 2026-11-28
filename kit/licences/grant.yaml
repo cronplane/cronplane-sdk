@@ -5,6 +5,8 @@
 # - refused: GPL, AGPL, SSPL, and any licence unknown or missing;
 # - an exception is a package the action lists, with its reason, in its
 #   `licence-exceptions.txt`, reviewed with the action.
+# - an OR is allowed when one of its alternatives is (the kit chooses it
+#   before grant reads the SBOM: grant.sh).
 # Anything not allowed below is refused.
 allow:
   - 0BSD
@@ -19,6 +21,9 @@ allow:
   - Python-2.0
   - Unlicense
   - Zlib
+  # Permissive (decided on 2026-12-06): Rust crates that cryptography links.
+  - Unicode-3.0
+  - "Apache-2.0 WITH LLVM-exception"
   - LGPL-2.0-only
   - LGPL-2.0-or-later
   - LGPL-2.1-only

@@ -55,7 +55,8 @@ A test of the language that needs a service is in a file named `*.integration.te
 
 `licences/grant.yaml` is the policy (decided on 2026-11-14):
 
-- allowed: permissive licences (MIT, BSD, Apache-2.0, ISC, PSF, Zlib, 0BSD, Unlicense, CC0) and weak copyleft (LGPL, MPL-2.0) for packages used unmodified, whose sources stay public;
+- allowed: permissive licences (MIT, BSD, Apache-2.0, ISC, PSF, Zlib, 0BSD, Unlicense, CC0, Unicode-3.0, Apache-2.0 WITH LLVM-exception) and weak copyleft (LGPL, MPL-2.0) for packages used unmodified, whose sources stay public;
+- an `OR` is allowed when one of its alternatives is: grant refuses it as soon as one is refused, so the kit keeps the first alternative the policy allows before grant reads the SBOM (`cronplane-kit choose`, called by `licences/grant.sh`); the SBOM kept is the one written;
 - refused: GPL, AGPL, SSPL, and any licence unknown or missing.
 
 An exception is a line of the action's `licence-exceptions.txt`, reviewed with the action:

@@ -14,6 +14,7 @@ from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .choose import allowed_licences, choose_in_sbom
 from .natives import Identification, Inventory, inventory, load_rules, loaded_paths
 from .natives_sbom import cyclonedx, licence_sbom
 from .plan import NO_PLAN, Level, Plan, PlanError
@@ -265,7 +266,15 @@ def main(argv: Sequence[str] | None = None) -> None:
     listing.add_argument(
         "--licences", type=Path, required=True, help="the SBOM of the known licences, for grant"
     )
+    choosing = commands.add_parser(
+        "choose", help="reduce each licence OR of an SBOM to the choice the policy allows"
+    )
+    choosing.add_argument("sbom", type=Path, help="the SBOM (SPDX or CycloneDX JSON)")
+    choosing.add_argument("--policy", type=Path, required=True, help="grant's configuration")
+    choosing.add_argument("--out", type=Path, required=True, help="where the SBOM chosen goes")
     args = parser.parse_args(argv)
+    if args.command == "choose":
+        sys.exit(_choose(args.sbom, args.policy, args.out))
     if args.command == "natives":
         sys.exit(_natives(args.environment, args.traces, args.sbom, args.licences))
     if args.previous is None and (args.number or args.next_number):
@@ -320,3 +329,14 @@ def _said(found: Inventory) -> str:
         f"{unchecked} with a licence not checked; {loaded} loaded by the tests; "
         f"{len(found.outside)} loaded from out of the packages"
     )
+
+
+def _choose(sbom: Path, policy: Path, out: Path) -> int:
+    try:
+        document: object = json.loads(sbom.read_text(encoding="utf-8"))
+        chosen = choose_in_sbom(document, allowed_licences(policy))
+        out.write_text(json.dumps(chosen), encoding="utf-8")
+    except (StepError, OSError, ValueError) as e:
+        print(f"✗ choose: {e}", file=sys.stderr)
+        return 1
+    return 0
