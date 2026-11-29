@@ -149,18 +149,46 @@ def test_the_choice_is_made_in_both_sbom_formats() -> None:
     assert choose_in_sbom("not an sbom", ALLOWED) == "not an sbom"
 
 
-def test_the_command_writes_the_sbom_chosen(
+def grant_copy(sbom: Path, out: Path, names: Path = KIT / "licences" / "names.toml") -> int:
+    policy = KIT / "licences" / "grant.yaml"
+    with pytest.raises(SystemExit) as ended:
+        main(
+            [
+                "grant-copy",
+                str(sbom),
+                "--policy",
+                str(policy),
+                "--names",
+                str(names),
+                "--out",
+                str(out),
+            ]
+        )
+    return int(str(ended.value.code))
+
+
+def test_the_grant_copy_is_the_sbom_chosen(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     sbom, out = tmp_path / "sbom.json", tmp_path / "chosen.json"
     sbom.write_text('{"packages": [{"licenseDeclared": "GPL-2.0-only OR MIT"}]}')
-    policy = KIT / "licences" / "grant.yaml"
-    with pytest.raises(SystemExit) as ended:
-        main(["choose", str(sbom), "--policy", str(policy), "--out", str(out)])
-    assert ended.value.code == 0
+    assert grant_copy(sbom, out) == 0
     assert out.read_text() == '{"packages": [{"licenseDeclared": "MIT"}]}'
     sbom.write_text("{not json")
-    with pytest.raises(SystemExit) as ended:
-        main(["choose", str(sbom), "--policy", str(policy), "--out", str(out)])
-    assert ended.value.code == 1
-    assert capsys.readouterr().err.startswith("✗ choose: ")
+    assert grant_copy(sbom, out) == 1
+    assert capsys.readouterr().err.startswith("✗ grant-copy: ")
+
+
+def test_the_grant_copy_reads_the_names_before_it_chooses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sbom, out = tmp_path / "sbom.json", tmp_path / "chosen.json"
+    ref = '{"licenseId": "LicenseRef-x", "name": "BSD 3-Clause License"}'
+    sbom.write_text(
+        f'{{"packages": [{{"licenseDeclared": "GPL-2.0-only OR LicenseRef-x"}}], '
+        f'"hasExtractedLicensingInfos": [{ref}]}}'
+    )
+    assert grant_copy(sbom, out) == 0
+    assert '"licenseDeclared": "BSD-3-Clause"' in out.read_text()
+    assert grant_copy(sbom, out, tmp_path / "names.toml") == 1
+    assert capsys.readouterr().err.startswith("✗ grant-copy: names.toml: ")

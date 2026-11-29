@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .choose import allowed_licences, choose_in_sbom
+from .licence_names import load_names, name_in_sbom
 from .natives import Identification, Inventory, inventory, load_rules, loaded_paths
 from .natives_sbom import cyclonedx, licence_sbom
 from .plan import NO_PLAN, Level, Plan, PlanError
@@ -266,15 +267,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     listing.add_argument(
         "--licences", type=Path, required=True, help="the SBOM of the known licences, for grant"
     )
-    choosing = commands.add_parser(
-        "choose", help="reduce each licence OR of an SBOM to the choice the policy allows"
+    copying = commands.add_parser(
+        "grant-copy",
+        help="the copy of an SBOM that grant reads: licence names read as SPDX ids, each OR chosen",
     )
-    choosing.add_argument("sbom", type=Path, help="the SBOM (SPDX or CycloneDX JSON)")
-    choosing.add_argument("--policy", type=Path, required=True, help="grant's configuration")
-    choosing.add_argument("--out", type=Path, required=True, help="where the SBOM chosen goes")
+    copying.add_argument("sbom", type=Path, help="the SBOM (SPDX or CycloneDX JSON)")
+    copying.add_argument("--policy", type=Path, required=True, help="grant's configuration")
+    copying.add_argument("--names", type=Path, required=True, help="the table of licence names")
+    copying.add_argument("--out", type=Path, required=True, help="where the copy goes")
     args = parser.parse_args(argv)
-    if args.command == "choose":
-        sys.exit(_choose(args.sbom, args.policy, args.out))
+    if args.command == "grant-copy":
+        sys.exit(_grant_copy(args.sbom, args.policy, args.names, args.out))
     if args.command == "natives":
         sys.exit(_natives(args.environment, args.traces, args.sbom, args.licences))
     if args.previous is None and (args.number or args.next_number):
@@ -331,12 +334,13 @@ def _said(found: Inventory) -> str:
     )
 
 
-def _choose(sbom: Path, policy: Path, out: Path) -> int:
+def _grant_copy(sbom: Path, policy: Path, names: Path, out: Path) -> int:
     try:
         document: object = json.loads(sbom.read_text(encoding="utf-8"))
-        chosen = choose_in_sbom(document, allowed_licences(policy))
+        named = name_in_sbom(document, load_names(names))
+        chosen = choose_in_sbom(named, allowed_licences(policy))
         out.write_text(json.dumps(chosen), encoding="utf-8")
     except (StepError, OSError, ValueError) as e:
-        print(f"✗ choose: {e}", file=sys.stderr)
+        print(f"✗ grant-copy: {e}", file=sys.stderr)
         return 1
     return 0

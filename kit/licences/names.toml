@@ -1,0 +1,5 @@
+# Licence names that packages write instead of an SPDX id, each read as
+# that id before grant reads the SBOM. Only a name with one meaning goes
+# here: "BSD License" or "GPL" do not say which licence.
+# A line: "<name, as the package writes it>" = "<SPDX id>"
+"BSD 3-Clause License" = "BSD-3-Clause"

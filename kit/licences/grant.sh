@@ -32,10 +32,12 @@ if [ -f "$exceptions" ]; then
 	done < "$exceptions"
 fi
 
-# grant refuses an OR as soon as one alternative is refused: the kit keeps
-# the first alternative the policy allows, in a copy (the SBOM kept is
-# the one written).
+# grant judges a licence name it does not know as unknown, and refuses an OR
+# as soon as one alternative is refused: in a copy (the SBOM kept is the one
+# written), the kit reads the names of its table as their SPDX id and keeps
+# the first alternative of an OR the policy allows.
 chosen=$(mktemp)
 trap 'rm -f "$config" "$chosen"' EXIT
-uv run --quiet --project "$kit/../python" cronplane-kit choose "$sbom" --policy "$kit/grant.yaml" --out "$chosen"
+uv run --quiet --project "$kit/../python" cronplane-kit grant-copy "$sbom" --policy "$kit/grant.yaml" \
+	--names "$kit/names.toml" --out "$chosen"
 grant check -c "$config" "$chosen"

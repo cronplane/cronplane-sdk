@@ -10,7 +10,7 @@ from cronplane_kit.cli import KIT
 CHECK = KIT / "licences" / "check.sh"
 
 
-def installed(tmp_path: Path, licences: dict[str, str]) -> Path:
+def installed(tmp_path: Path, licences: dict[str, str], field: str = "License-Expression") -> Path:
     """An environment with one package per licence, as uv installs them."""
     env = tmp_path / "env"
     site = env / "lib" / "python3.12" / "site-packages"
@@ -18,7 +18,7 @@ def installed(tmp_path: Path, licences: dict[str, str]) -> Path:
         info = site / f"{name}-1.0.dist-info"
         info.mkdir(parents=True)
         (info / "METADATA").write_text(
-            f"Metadata-Version: 2.4\nName: {name}\nVersion: 1.0\nLicense-Expression: {licence}\n"
+            f"Metadata-Version: 2.4\nName: {name}\nVersion: 1.0\n{field}: {licence}\n"
         )
         (info / "RECORD").write_text(f"{name}/__init__.py,,\n")
     return env
@@ -102,3 +102,14 @@ def test_an_or_without_an_allowed_choice_is_refused(tmp_path: Path, action: Path
 def test_the_sbom_kept_is_the_one_syft_wrote(tmp_path: Path, action: Path) -> None:
     check(installed(tmp_path, {"either": "Apache-2.0 OR GPL-2.0-only"}), action)
     assert "Apache-2.0 OR GPL-2.0-only" in (action / "sbom.json").read_text()
+
+
+def test_a_licence_name_of_the_kit_table_passes_as_its_id(tmp_path: Path, action: Path) -> None:
+    done = check(installed(tmp_path, {"pg8000": "BSD 3-Clause License"}, "License"), action)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_licence_name_out_of_the_table_is_refused(tmp_path: Path, action: Path) -> None:
+    done = check(installed(tmp_path, {"vague": "BSD License"}, "License"), action)
+    assert done.returncode == 1
+    assert "vague" in done.stdout
