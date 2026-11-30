@@ -27,6 +27,7 @@ from ._errors import (
 )
 from ._http import Egress, HttpClient, Response, is_public
 from ._json import JsonValue
+from ._mapping import DocumentMapping, DocumentMappingError, MappingCode, MappingProblem
 from ._network import AllowedHosts
 from ._schema import Problem, RecordSchema
 from ._smtp import SmtpClient
@@ -41,6 +42,8 @@ __all__ = [
     "Action",
     "ActionError",
     "AllowedHosts",
+    "DocumentMapping",
+    "DocumentMappingError",
     "Egress",
     "EgressError",
     "HttpClient",
@@ -48,6 +51,8 @@ __all__ = [
     "InputError",
     "Inputs",
     "JsonValue",
+    "MappingCode",
+    "MappingProblem",
     "Network",
     "OutputError",
     "Outputs",

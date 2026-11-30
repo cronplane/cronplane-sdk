@@ -1,0 +1,3865 @@
+{
+  "version": 1,
+  "reserved": [
+    "from",
+    "key",
+    "parent",
+    "only_referenced",
+    "column",
+    "template",
+    "value",
+    "var",
+    "table",
+    "default",
+    "unmatched",
+    "references",
+    "add_months"
+  ],
+  "limits": {
+    "depth": 32,
+    "nodes": 5000,
+    "table": 1000,
+    "text_bytes": 4096
+  },
+  "accepted": [
+    {
+      "name": "the smallest mapping: one node with one constant",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "version 1.0 is the integer 1, as JSON reads it",
+      "mapping": {
+        "version": 1.0,
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "a file name without variables",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "{split} in the file name with split_by",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "out_{split}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "a variable of the flow in the file name",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{client}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [
+        "client"
+      ],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "{run_date} in the file name with a time zone",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{run_date}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": "Europe/Paris",
+      "root": "note"
+    },
+    {
+      "name": "a node with two constants",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "to": {
+              "value": "Ada"
+            },
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "a repeated node on a stream the step consumes",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "orders"
+    },
+    {
+      "name": "a key of one known column",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "orders"
+    },
+    {
+      "name": "a repeated node under a repeated node, with its parent",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "number"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "orders"
+    },
+    {
+      "name": "a parent of two columns to a key of two",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id",
+                "year"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": [
+                    "order_id",
+                    "order_year"
+                  ]
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ],
+        "lines": [
+          "order_id",
+          "order_year",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "orders"
+    },
+    {
+      "name": "only_referenced on a node that a reference names",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@customer": {
+                "column": "customer_id",
+                "references": "customer"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id",
+          "name"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "book"
+    },
+    {
+      "name": "only_referenced: false asks nothing",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "key": [
+                "id"
+              ],
+              "only_referenced": false,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id",
+          "name"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "book"
+    },
+    {
+      "name": "a node named as a reserved word, written with =",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "box": {
+            "=key": {
+              "from": "keys",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            },
+            "lock": {
+              "from": "locks",
+              "key": [
+                "id"
+              ],
+              "@key": {
+                "column": "key_id",
+                "references": "key"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "keys": [
+          "id"
+        ],
+        "locks": [
+          "id",
+          "key_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "box"
+    },
+    {
+      "name": "elements named as reserved words, written with =",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "parametres": {
+            "parametre": {
+              "from": "parametres",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@key": {
+                "column": "code"
+              },
+              "=key": {
+                "column": "code"
+              },
+              "=value": {
+                "column": "valeur"
+              },
+              "=default": {
+                "column": "valeur_defaut",
+                "default": "0"
+              },
+              "unit": {
+                "value": "EUR"
+              },
+              "period": {
+                "=from": {
+                  "column": "debut"
+                },
+                "to": {
+                  "column": "fin"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "parametres": [
+          "id",
+          "code",
+          "valeur",
+          "valeur_defaut",
+          "debut",
+          "fin"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "parametres"
+    },
+    {
+      "name": "references by the path of a name two repeated nodes have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "clients": {
+              "client": {
+                "from": "clients",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "address": {
+                  "from": "client_addresses",
+                  "key": [
+                    "id"
+                  ],
+                  "parent": {
+                    "client": "client_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "suppliers": {
+              "supplier": {
+                "from": "suppliers",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "address": {
+                  "from": "supplier_addresses",
+                  "key": [
+                    "id"
+                  ],
+                  "parent": {
+                    "supplier": "supplier_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "deliveries": {
+              "delivery": {
+                "from": "deliveries",
+                "key": [
+                  "id"
+                ],
+                "@address": {
+                  "column": "address_id",
+                  "references": "book/clients/client/address"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "clients": [
+          "id"
+        ],
+        "client_addresses": [
+          "id",
+          "client_id"
+        ],
+        "suppliers": [
+          "id"
+        ],
+        "supplier_addresses": [
+          "id",
+          "supplier_id"
+        ],
+        "deliveries": [
+          "id",
+          "address_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "book"
+    },
+    {
+      "name": "only_referenced on a node a path names",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "clients": {
+              "client": {
+                "from": "clients",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "address": {
+                  "from": "client_addresses",
+                  "key": [
+                    "id"
+                  ],
+                  "parent": {
+                    "client": "client_id"
+                  },
+                  "only_referenced": true,
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "deliveries": {
+              "delivery": {
+                "from": "deliveries",
+                "key": [
+                  "id"
+                ],
+                "@address": {
+                  "column": "address_id",
+                  "references": "book/clients/client/address"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "clients": [
+          "id"
+        ],
+        "client_addresses": [
+          "id",
+          "client_id"
+        ],
+        "deliveries": [
+          "id",
+          "address_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "book"
+    },
+    {
+      "name": "a parent by the path of a name two repeated nodes have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "sales": {
+              "item": {
+                "from": "sales",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "line": {
+                  "from": "lines",
+                  "parent": {
+                    "book/sales/item": "sale_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "returns": {
+              "item": {
+                "from": "returns",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "sales": [
+          "id"
+        ],
+        "returns": [
+          "id"
+        ],
+        "lines": [
+          "id",
+          "sale_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "book"
+    },
+    {
+      "name": "a template of two columns, and braces written twice",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "{id}-{year}"
+              },
+              "@raw": {
+                "template": "{{id}}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "orders"
+    },
+    {
+      "name": "braces written twice in a file name are not a variable",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{{split}}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "x"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "constants of text, number and boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "a": {
+              "value": "x"
+            },
+            "b": {
+              "value": 1.5
+            },
+            "c": {
+              "value": false
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "split as a var, with split_by",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "to": {
+              "var": "split"
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "note"
+    },
+    {
+      "name": "the run date as a var, with a time zone",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "@date": {
+              "var": "run_date"
+            },
+            "@at": {
+              "var": "run_started_at"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": "Europe/Paris",
+      "root": "note"
+    },
+    {
+      "name": "a table of codes",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MON",
+                  "MME": "MME",
+                  "1": 1,
+                  "true": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "people"
+    },
+    {
+      "name": "default and unmatched of text, number and boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@a": {
+                "column": "title",
+                "default": "INC"
+              },
+              "@b": {
+                "column": "title",
+                "table": {
+                  "M": "MON"
+                },
+                "unmatched": 0,
+                "default": false
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "people"
+    },
+    {
+      "name": "add_months of a whole number",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "bookings": {
+            "booking": {
+              "from": "bookings",
+              "@a": {
+                "column": "signed",
+                "add_months": -6
+              },
+              "@b": {
+                "column": "signed",
+                "add_months": 0
+              },
+              "@c": {
+                "column": "signed",
+                "add_months": 12
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "signed"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "bookings"
+    },
+    {
+      "name": "split_by: the split stream, its children and what they reference",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "out_{split}.xml"
+        },
+        "document": {
+          "file": {
+            "people": {
+              "person": {
+                "from": "people",
+                "key": [
+                  "id"
+                ],
+                "only_referenced": true,
+                "@id": {
+                  "column": "id"
+                }
+              }
+            },
+            "bookings": {
+              "booking": {
+                "from": "bookings",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "@product": {
+                  "column": "product_id",
+                  "references": "product"
+                },
+                "role": {
+                  "from": "roles",
+                  "parent": {
+                    "booking": "booking_id"
+                  },
+                  "@person": {
+                    "column": "person_id",
+                    "references": "person"
+                  }
+                }
+              }
+            },
+            "agency": {
+              "from": "bookings",
+              "key": [
+                "agency"
+              ],
+              "@id": {
+                "column": "agency"
+              }
+            },
+            "products": {
+              "product": {
+                "from": "products",
+                "key": [
+                  "id"
+                ],
+                "only_referenced": true,
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency",
+          "product_id"
+        ],
+        "roles": [
+          "booking_id",
+          "person_id"
+        ],
+        "people": [
+          "id"
+        ],
+        "products": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "root": "file"
+    }
+  ],
+  "refused": [
+    {
+      "name": "a mapping that is not an object",
+      "mapping": [
+        1
+      ],
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "",
+          "code": "version"
+        }
+      ]
+    },
+    {
+      "name": "a mapping without version",
+      "mapping": {
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "version",
+          "code": "version"
+        }
+      ]
+    },
+    {
+      "name": "version 2 is not the integer 1",
+      "mapping": {
+        "version": 2,
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "version",
+          "code": "version"
+        }
+      ]
+    },
+    {
+      "name": "version 1.5 is not the integer 1",
+      "mapping": {
+        "version": 1.5,
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "version",
+          "code": "version"
+        }
+      ]
+    },
+    {
+      "name": "version \"1\" is not the integer 1",
+      "mapping": {
+        "version": "1",
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "version",
+          "code": "version"
+        }
+      ]
+    },
+    {
+      "name": "version true is not the integer 1",
+      "mapping": {
+        "version": true,
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "version",
+          "code": "version"
+        }
+      ]
+    },
+    {
+      "name": "a mapping without document",
+      "mapping": {
+        "version": 1
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document",
+          "code": "missing_key"
+        }
+      ]
+    },
+    {
+      "name": "an empty document",
+      "mapping": {
+        "version": 1,
+        "document": {}
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document",
+          "code": "empty_node"
+        }
+      ]
+    },
+    {
+      "name": "an unknown key at the top",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        },
+        "title": "x"
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "title",
+          "code": "unknown_key"
+        }
+      ]
+    },
+    {
+      "name": "namespaces is reserved for a later version",
+      "mapping": {
+        "version": 1,
+        "namespaces": {
+          "o": "urn:x"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "namespaces",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "every problem at once",
+      "mapping": {
+        "title": "x",
+        "version": 2
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "title",
+          "code": "unknown_key"
+        },
+        {
+          "at": "version",
+          "code": "version"
+        },
+        {
+          "at": "document",
+          "code": "missing_key"
+        }
+      ]
+    },
+    {
+      "name": "{split} in the file name needs split_by",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{split}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.name",
+          "code": "unknown_var"
+        }
+      ]
+    },
+    {
+      "name": "a variable the flow does not give, in the file name",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{client}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [
+        "customer"
+      ],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.name",
+          "code": "unknown_var"
+        }
+      ]
+    },
+    {
+      "name": "{run_date} in the file name needs a time zone",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{run_date}.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.name",
+          "code": "timezone"
+        }
+      ]
+    },
+    {
+      "name": "split_by on a stream the step does not consume",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "orders",
+            "column": "agency"
+          }
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.from",
+          "code": "unknown_stream"
+        }
+      ]
+    },
+    {
+      "name": "split_by on a column the stream does not have",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "seller"
+          }
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.column",
+          "code": "unknown_column"
+        }
+      ]
+    },
+    {
+      "name": "an unknown key under files",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out.xml",
+          "format": "xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.format",
+          "code": "unknown_key"
+        }
+      ]
+    },
+    {
+      "name": "an unknown key under split_by",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency",
+            "sort": true
+          }
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.sort",
+          "code": "unknown_key"
+        }
+      ]
+    },
+    {
+      "name": "files that is not an object",
+      "mapping": {
+        "version": 1,
+        "files": "out.xml",
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "a file name that is not text",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": 3
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.name",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "split_by that is not an object",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": "agency"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "split_by without from nor column",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {}
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.from",
+          "code": "missing_key"
+        },
+        {
+          "at": "files.split_by.column",
+          "code": "missing_key"
+        }
+      ]
+    },
+    {
+      "name": "an empty node",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": {}
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.text",
+          "code": "empty_node"
+        }
+      ]
+    },
+    {
+      "name": "a repeated node on a stream the step does not consume",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "sales",
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.from",
+          "code": "unknown_stream"
+        }
+      ]
+    },
+    {
+      "name": "from that is not text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": [
+                "orders"
+              ],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.from",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "a key on a column the stream does not have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "number"
+              ],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "key [] is not a list of distinct columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "key [1] is not a list of distinct columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                1
+              ],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "key [\"id\", \"id\"] is not a list of distinct columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id",
+                "id"
+              ],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "key \"id\" is not a list of distinct columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": "id",
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "key [1] is not a list of distinct columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                1
+              ],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "a key on a node that is not repeated",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "key": [
+              "id"
+            ],
+            "@id": {
+              "value": 1
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "a repeated node under a repeated node, without parent",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "number"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line",
+          "code": "parent"
+        }
+      ]
+    },
+    {
+      "name": "a parent that is not the nearest repeated node above",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "invoice": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "number"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "parent"
+        }
+      ]
+    },
+    {
+      "name": "a parent of two columns to a key of one",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": [
+                    "order_id",
+                    "order_year"
+                  ]
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ],
+        "lines": [
+          "order_id",
+          "order_year",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "parent"
+        }
+      ]
+    },
+    {
+      "name": "a parent to a node without key",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "a parent on a column the stream does not have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_number"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "unknown_column"
+        }
+      ]
+    },
+    {
+      "name": "a parent on a node with no repeated node above",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "parent": {
+                "orders": "id"
+              },
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.parent",
+          "code": "parent"
+        }
+      ]
+    },
+    {
+      "name": "only_referenced on a node that nothing references",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id",
+          "name"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.customer.only_referenced",
+          "code": "only_referenced"
+        }
+      ]
+    },
+    {
+      "name": "only_referenced that is not a boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "key": [
+                "id"
+              ],
+              "only_referenced": "yes",
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@customer": {
+                "column": "customer_id",
+                "references": "customer"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id",
+          "name"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.customer.only_referenced",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "only_referenced on a node without key",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@customer": {
+                "column": "customer_id",
+                "references": "customer"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id",
+          "name"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.customer",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "a document that is not an object",
+      "mapping": {
+        "version": 1,
+        "document": "note"
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "a child that is neither a node nor a leaf",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": "hello"
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.text",
+          "code": "source"
+        }
+      ]
+    },
+    {
+      "name": "an element named value, written without =",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "parametres": {
+            "parametre": {
+              "from": "parametres",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "value": {
+                "column": "valeur"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "parametres": [
+          "id",
+          "code",
+          "valeur",
+          "valeur_defaut",
+          "debut",
+          "fin"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.parametres.parametre.value",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "an attribute whose value is a node",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "@lang": {
+              "code": {
+                "value": "fr"
+              }
+            },
+            "text": {
+              "value": "x"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.@lang",
+          "code": "source"
+        }
+      ]
+    },
+    {
+      "name": "references to a node that does not exist",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@customer": {
+                "column": "customer_id",
+                "references": "client"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.order.@customer",
+          "code": "references"
+        }
+      ]
+    },
+    {
+      "name": "references by a name two repeated nodes have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "clients": {
+              "client": {
+                "from": "clients",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "address": {
+                  "from": "client_addresses",
+                  "key": [
+                    "id"
+                  ],
+                  "parent": {
+                    "client": "client_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "suppliers": {
+              "supplier": {
+                "from": "suppliers",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "address": {
+                  "from": "supplier_addresses",
+                  "key": [
+                    "id"
+                  ],
+                  "parent": {
+                    "supplier": "supplier_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "deliveries": {
+              "delivery": {
+                "from": "deliveries",
+                "key": [
+                  "id"
+                ],
+                "@address": {
+                  "column": "address_id",
+                  "references": "address"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "clients": [
+          "id"
+        ],
+        "client_addresses": [
+          "id",
+          "client_id"
+        ],
+        "suppliers": [
+          "id"
+        ],
+        "supplier_addresses": [
+          "id",
+          "supplier_id"
+        ],
+        "deliveries": [
+          "id",
+          "address_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.deliveries.delivery.@address",
+          "code": "ambiguous_name"
+        }
+      ]
+    },
+    {
+      "name": "references to a node whose key has two columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "key": [
+                "id",
+                "year"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@customer": {
+                "column": "customer_id",
+                "references": "customer"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id",
+          "year"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.order.@customer",
+          "code": "references"
+        }
+      ]
+    },
+    {
+      "name": "references to a node without key",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "customer": {
+              "from": "customers",
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@customer": {
+                "column": "customer_id",
+                "references": "customer"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "customers": [
+          "id"
+        ],
+        "orders": [
+          "id",
+          "customer_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.customer",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "a parent by a name two repeated nodes have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "sales": {
+              "item": {
+                "from": "sales",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "line": {
+                  "from": "lines",
+                  "parent": {
+                    "item": "sale_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "returns": {
+              "item": {
+                "from": "returns",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "sales": [
+          "id"
+        ],
+        "returns": [
+          "id"
+        ],
+        "lines": [
+          "id",
+          "sale_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.sales.item.line.parent",
+          "code": "ambiguous_name"
+        }
+      ]
+    },
+    {
+      "name": "a parent by the path of another node",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "sales": {
+              "item": {
+                "from": "sales",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "line": {
+                  "from": "lines",
+                  "parent": {
+                    "book/returns/item": "sale_id"
+                  },
+                  "@id": {
+                    "column": "id"
+                  }
+                }
+              }
+            },
+            "returns": {
+              "item": {
+                "from": "returns",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "sales": [
+          "id"
+        ],
+        "returns": [
+          "id"
+        ],
+        "lines": [
+          "id",
+          "sale_id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.sales.item.line.parent",
+          "code": "parent"
+        }
+      ]
+    },
+    {
+      "name": "a leaf on a column the stream does not have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "number"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "unknown_column"
+        }
+      ]
+    },
+    {
+      "name": "a column outside any repeated node",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": {
+              "column": "id"
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.text",
+          "code": "no_row"
+        }
+      ]
+    },
+    {
+      "name": "a template outside any repeated node",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": {
+              "template": "{id}"
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.text",
+          "code": "no_row"
+        }
+      ]
+    },
+    {
+      "name": "a leaf with two sources",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "id",
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "source"
+        }
+      ]
+    },
+    {
+      "name": "a template on a column the stream does not have",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "{id}-{month}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a template with a lone or empty brace: {",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "{"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a template with a lone or empty brace: }",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a template with a lone or empty brace: {}",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "{}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a template with a lone or empty brace: a{id",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "a{id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a template with a lone or empty brace: id}",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "id}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "year"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.@id",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a lone brace in a file name",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "name": "out_{.xml"
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "x"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.name",
+          "code": "template"
+        }
+      ]
+    },
+    {
+      "name": "a constant null is not text, number or boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "a": {
+              "value": null
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.a.value",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "a constant [1] is not text, number or boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "a": {
+              "value": [
+                1
+              ]
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.a.value",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "a var the flow does not give",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "a": {
+              "var": "client"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [
+        "customer"
+      ],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.a",
+          "code": "unknown_var"
+        }
+      ]
+    },
+    {
+      "name": "the run date as a var needs a time zone",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "@date": {
+              "var": "run_date"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.@date",
+          "code": "timezone"
+        }
+      ]
+    },
+    {
+      "name": "an empty table",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {}
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.table",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "a table {\"M\": null} is not an object of constants",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": null
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.table",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "a table {\"M\": [\"MON\"]} is not an object of constants",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": [
+                    "MON"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.table",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "a table [\"M\"] is not an object of constants",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": [
+                  "M"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.table",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "a table \"M\" is not an object of constants",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": "M"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.table",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "unmatched without table",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "unmatched": "INC"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.unmatched",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "default null is not text, number or boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MON"
+                },
+                "default": null
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.default",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "default [1] is not text, number or boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MON"
+                },
+                "default": [
+                  1
+                ]
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.default",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "unmatched null is not text, number or boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MON"
+                },
+                "unmatched": null
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.unmatched",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "unmatched [1] is not text, number or boolean",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MON"
+                },
+                "unmatched": [
+                  1
+                ]
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.unmatched",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "add_months 1.5 is not a whole number",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "bookings": {
+            "booking": {
+              "from": "bookings",
+              "@a": {
+                "column": "signed",
+                "add_months": 1.5
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "signed"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.bookings.booking.@a.add_months",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "add_months \"6\" is not a whole number",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "bookings": {
+            "booking": {
+              "from": "bookings",
+              "@a": {
+                "column": "signed",
+                "add_months": "6"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "signed"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.bookings.booking.@a.add_months",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "add_months true is not a whole number",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "bookings": {
+            "booking": {
+              "from": "bookings",
+              "@a": {
+                "column": "signed",
+                "add_months": true
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "signed"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.bookings.booking.@a.add_months",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "an unknown key in a leaf",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "format": "upper"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@title.format",
+          "code": "unknown_key"
+        }
+      ]
+    },
+    {
+      "name": "column that is not text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@a": {
+                "column": 3
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@a.column",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "template that is not text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@a": {
+                "template": 3
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@a.template",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "var that is not text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@a": {
+                "var": 3
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@a.var",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "references that is not text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@a": {
+                "column": "title",
+                "references": 3
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.people.person.@a.references",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "split_by: a repeated node on another stream, neither child nor referenced",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "out_{split}.xml"
+        },
+        "document": {
+          "file": {
+            "bookings": {
+              "booking": {
+                "from": "bookings",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                }
+              }
+            },
+            "products": {
+              "product": {
+                "from": "products",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency",
+          "product_id"
+        ],
+        "roles": [
+          "booking_id",
+          "person_id"
+        ],
+        "people": [
+          "id"
+        ],
+        "products": [
+          "id"
+        ]
+      },
+      "variables": [],
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.file.products.product",
+          "code": "split_unlinked"
+        }
+      ]
+    },
+    {
+      "name": "split_by on a column that is not a name",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": [
+              "agency"
+            ]
+          }
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "hello"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.column",
+          "code": "unknown_column"
+        }
+      ]
+    },
+    {
+      "name": "key [{\"a\": 1}] is not a list of distinct columns",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                {
+                  "a": 1
+                }
+              ],
+              "@id": {
+                "value": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "parent with a column that is not a name",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": [
+                    [
+                      "order_id"
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "unknown_column"
+        }
+      ]
+    }
+  ]
+}

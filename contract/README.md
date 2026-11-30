@@ -30,6 +30,35 @@ A refused schema has one problem: `at`, the place of the schema at fault within 
 
 A library builds its own test of `limits.depth`: a schema nested that deep is accepted, one level deeper is refused.
 
+## `mapping/cases.json`: the mapping of records to a document
+
+An action that writes a document (XML now, YAML or JSON later) reads a mapping: one tree, the tree of the document, whose nodes name the streams and the columns its values come from. The action decodes the mapping file; the libraries check the decoded value against the columns of each stream the step consumes, the variables the flow gives and its time zone.
+
+| Field | Content |
+|---|---|
+| `version` | The version of this file: 1. |
+| `accepted` | Mappings accepted, each with the `root` of its document. |
+| `refused` | Mappings refused, each with every problem it has. A library reports the same set, in any order. |
+
+Each case gives `mapping`, `columns` (the columns of each stream), `variables` (the names the flow gives) and `timezone` (an IANA name, or `null`). A problem is `at`, the place in the mapping (`document.a.@b`, `""` for the mapping itself), and `code`, what it breaks.
+
+The rules:
+
+- A mapping is an object with `version: 1` (a number: `1.0` is `1`, `true` is not), `document`, and `files` at most. `namespaces` is kept for a later version and refused until then.
+- `document` is required and has one node at least.
+- `files` holds `split_by` (`from`, a stream the step consumes, and `column`, one of its columns) and `name`, a text whose `{variable}` names a variable of the flow (`{{` and `}}` for a brace, `template` for a lone one), `split` with `split_by`, or `run_date` and `run_started_at` with a time zone (`timezone` without one).
+- A node is an object. A node with `column`, `template`, `value` or `var` is a leaf; another node has children, at least one (`empty_node`); a child that is not an object is `source`.
+- A node with `from` (a stream the step consumes) is repeated: one per record. Its `key` lists distinct columns of its stream. Under a repeated node, a repeated node has `parent`, which names the nearest repeated node above and the columns that hold its key, as many as that key has; that node then needs a `key`.
+- `only_referenced: true` keeps the records of a node that a leaf names in `references`; the node needs a `key`, and a node that no leaf names is `only_referenced`.
+- `reserved` lists the words of the format. A child named as one of them is written with `=` before its name (`"=value"` is a child named `value`). A reserved word whose value has the form of a child (an object; for `parent` and `table`, an object of objects) is `reserved`. A name that starts with `@` is an attribute: its value is a leaf (`source` otherwise).
+- `parent` and `references` name a repeated node by its name, or by its path (`book/clients/client`, the names from the root down, `/` between them). A name two repeated nodes have is `ambiguous_name`: the path tells them apart. A name or a path no repeated node has is `references`; the node a `references` names has a key of one column.
+- A leaf has one source: `column` (a column of the record of the nearest repeated node above; `no_row` without one), `template` (text whose `{column}` names columns of that record, `{{` and `}}` for a brace), `value` (text, a number or a boolean) or `var` (a variable, as in a file name). Two sources are `source`.
+- A leaf may add `table` (an object of constants, one entry at least), `unmatched` (with `table` only), `default` (a constant), `references` (a repeated node) and `add_months` (a whole number). A key of the wrong form is `reserved`, a wrong `table` or an `unmatched` without `table` is `table`, any other key is `unknown_key`.
+- With `files.split_by`, each repeated node at the top of its branch reads the stream split, or has `only_referenced`: any other is `split_unlinked`. Nodes below follow by `parent`.
+- `limits` bounds the mapping, never the records: `depth` (the root of the document is at depth 1), `nodes` (nodes and leaves, attributes included; the problem is at `document`), `table` (the entries of one `table`) and `text_bytes` (a template, a value or a name, in UTF-8 bytes). Beyond a bound is `too_large`. A library builds its own tests of `limits`: at each bound accepted, one more refused.
+- A problem is reported once, even when two rules find it.
+- A key the format does not know is `unknown_key`; a key of the format in the wrong form (`files: "x"`) is `reserved`; a required key missing is `missing_key`.
+
 ## `network/cases.json`: the hosts a step may reach
 
 A step with `network: {allow: [...]}` gets its hosts in `CRONPLANE_NETWORK_ALLOW`, one per line. The libraries refuse any other host before they connect.
