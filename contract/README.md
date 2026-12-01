@@ -40,7 +40,7 @@ An action that writes a document (XML now, YAML or JSON later) reads a mapping: 
 | `accepted` | Mappings accepted, each with the `root` of its document. |
 | `refused` | Mappings refused, each with every problem it has. A library reports the same set, in any order. |
 
-Each case gives `mapping`, `columns` (the columns of each stream), `variables` (the names the flow gives) and `timezone` (an IANA name, or `null`). A problem is `at`, the place in the mapping (`document.a.@b`, `""` for the mapping itself), and `code`, what it breaks.
+Each case gives `mapping`, `columns` (the columns of each stream), `variables` (the variables the flow gives, by name) and `timezone` (an IANA name, or `null`). A problem is `at`, the place in the mapping (`document.a.@b`, `""` for the mapping itself), and `code`, what it breaks.
 
 The rules:
 
@@ -57,6 +57,12 @@ The rules:
 - With `files.split_by`, each repeated node at the top of its branch reads the stream split, or has `only_referenced`: any other is `split_unlinked`. Nodes below follow by `parent`.
 - `limits` bounds the mapping, never the records: `depth` (the root of the document is at depth 1), `nodes` (nodes and leaves, attributes included; the problem is at `document`), `table` (the entries of one `table`) and `text_bytes` (a template, a value or a name, in UTF-8 bytes). Beyond a bound is `too_large`. A library builds its own tests of `limits`: at each bound accepted, one more refused.
 - A problem is reported once, even when two rules find it.
+
+`values` gives the value of one leaf for one record: `leaf` is its path (`@` before an attribute), `record` the record of the nearest repeated node above, `started_at` the time the run started and `split` the value of the file. A case expects `kept` (the value, `null` for a null one) or `rejected: true`. The rules:
+
+- `column` gives the value of the record (`null` when it lacks the column). `template` writes its columns as text: a string as it is, a whole number without a fraction (`3.0` is `3`), other values as JSON writes them (`true`, `1.5`); a null column makes the whole value `null`.
+- `var` gives a variable of the flow, `split`, or the time the run started in the time zone of the mapping: `run_date` (`YYYY-MM-DD`) and `run_started_at` (to the second, with its offset).
+- Then, in order: `add_months` moves a date `YYYY-MM-DD` and keeps it within its month (the 31st becomes the last day of a shorter month); a value that is no date, or a year out of 1 to 9999, is rejected. A null value takes `default`, written as it is. Else `table` finds the value by its text, as `template` writes it; a value not in the table takes `unmatched`, or is rejected without it. An empty text is not null.
 - A key the format does not know is `unknown_key`; a key of the format in the wrong form (`files: "x"`) is `reserved`; a required key missing is `missing_key`.
 
 ## `network/cases.json`: the hosts a step may reach

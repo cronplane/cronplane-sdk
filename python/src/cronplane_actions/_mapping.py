@@ -4,11 +4,14 @@ format in every library for actions; it knows nothing of the target format."""
 
 from __future__ import annotations
 
+import calendar
+import json
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from enum import StrEnum
-from typing import Final
+from typing import Final, TypeAlias, TypeGuard, cast
 from zoneinfo import ZoneInfo
 
 from ._errors import ActionError
@@ -24,6 +27,8 @@ MAX_TABLE: Final = 1000
 MAX_TEXT_BYTES: Final = 4096
 #: The keys of a leaf whose text `MAX_TEXT_BYTES` bounds.
 _TEXTS: Final = frozenset({"template", "value"})
+#: A value a mapping writes as it is: text, a number or a boolean.
+Constant: TypeAlias = str | int | float | bool
 #: The keys of a mapping, beside its document.
 _TOP: Final = frozenset({"version", "files", "document"})
 #: Keys kept for a later version of the format, refused until then.
@@ -38,6 +43,96 @@ _SOURCES: Final = frozenset({"column", "template", "value", "var"})
 _MODIFIERS: Final = frozenset({"table", "default", "unmatched", "references", "add_months"})
 
 
+def _rule_of(leaf: dict[str, JsonValue]) -> _Rule:
+    """The rule of a checked leaf."""
+    constant = leaf.get("value")
+    template = leaf.get("template")
+    return _Rule(
+        template=_parts(template) if isinstance(template, str) else None,
+        column=_text(leaf.get("column")),
+        var=_text(leaf.get("var")),
+        default=default if _is_constant(default := leaf.get("default")) else None,
+        table=cast("dict[str, Constant]", table) if _is_table(table := leaf.get("table")) else None,
+        unmatched=other if _is_constant(other := leaf.get("unmatched")) else None,
+        add_months=int(months) if _is_whole_number(months := leaf.get("add_months")) else None,
+        constant=constant if _is_constant(constant) else None,
+    )
+
+
+@dataclass(frozen=True)
+class _Part:
+    """A part of a template: text as it is, or the column whose value it writes."""
+
+    text: str = ""
+    column: str | None = None
+
+
+def _parts(template: str) -> tuple[_Part, ...]:
+    """The parts of a checked template."""
+    parts: list[_Part] = []
+    for match in _TOKEN.finditer(template):
+        token, column = match.group(0), match.group(1)
+        if column is not None:
+            parts.append(_Part(column=column))
+        else:
+            parts.append(_Part(text=_BRACES.get(token, token)))
+    return tuple(parts)
+
+
+def _fill(parts: tuple[_Part, ...], record: Mapping[str, JsonValue]) -> str | None:
+    """A template filled from `record`; `None` when a column it names is null."""
+    texts: list[str] = []
+    for part in parts:
+        if part.column is None:
+            texts.append(part.text)
+            continue
+        value = record.get(part.column)
+        if value is None:
+            return None
+        texts.append(_as_text(value))
+    return "".join(texts)
+
+
+def _add_months(value: JsonValue, months: int) -> str | None:
+    """The date `value` (`YYYY-MM-DD`) moved by `months`, kept within its month:
+    the 31st becomes the last day of a shorter month; `None` when it is no date."""
+    if not isinstance(value, str) or not _DATE.fullmatch(value):
+        return None
+    try:
+        day = date.fromisoformat(value)
+    except ValueError:
+        return None
+    index = day.year * 12 + day.month - 1 + months
+    year, month = divmod(index, 12)
+    if not 1 <= year <= date.max.year:
+        return None
+    _, last = calendar.monthrange(year, month + 1)
+    return date(year, month + 1, min(day.day, last)).isoformat()
+
+
+def _as_text(value: JsonValue) -> str:
+    """A value as a template or a table reads it: JSON's text, a whole number
+    without a fraction (as every language reads JSON), text as it is."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
+
+
+def _text(value: JsonValue) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _columns(value: JsonValue) -> tuple[str, ...] | None:
+    """The columns of a checked `key` or `parent`: one name, or a list of names."""
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list):
+        return tuple(str(column) for column in value)
+    return None
+
+
 def _is_too_long(text: str) -> bool:
     return len(text.encode()) > MAX_TEXT_BYTES
 
@@ -46,11 +141,11 @@ def _is_text(value: JsonValue) -> bool:
     return isinstance(value, str)
 
 
-def _is_constant(value: JsonValue) -> bool:
+def _is_constant(value: JsonValue) -> TypeGuard[Constant]:
     return isinstance(value, str | int | float | bool)
 
 
-def _is_whole_number(value: JsonValue) -> bool:
+def _is_whole_number(value: JsonValue) -> TypeGuard[int | float]:
     """An integer, as JSON reads one: `6` and `6.0`, never `true`."""
     if isinstance(value, bool):
         return False
@@ -80,6 +175,12 @@ _OBJECTS: Final = frozenset({"parent", "table"})
 _RUN_TIMES: Final = frozenset({"run_date", "run_started_at"})
 #: A file name or a template: text, `{name}`, and `{{` or `}}` for a brace.
 _TEMPLATE: Final = re.compile(r"(?:[^{}]|\{\{|\}\}|\{[^{}]+\})*")
+#: A date as `add_months` reads it: `YYYY-MM-DD`, ASCII digits.
+_DATE: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+#: The escaped braces of a template, and the brace each writes.
+_BRACES: Final = {"{{": "{", "}}": "}"}
+#: A part of a checked template: `{{`, `}}`, `{name}`, or text without braces.
+_TOKEN: Final = re.compile(r"\{\{|\}\}|\{([^{}]+)\}|[^{}]+")
 #: One `{name}` of a template, or an escaped brace (no name).
 _PLACEHOLDER: Final = re.compile(r"\{\{|\}\}|\{([^{}]+)\}")
 
@@ -127,11 +228,153 @@ class DocumentMappingError(ActionError):
 
 
 @dataclass(frozen=True)
+class Kept:
+    """The value a leaf writes for a record; `None` for a null value, which the
+    action leaves out or rejects when its target needs one."""
+
+    value: JsonValue
+
+
+@dataclass(frozen=True)
+class Rejected:
+    """A record a leaf cannot write, and why: a line of the rejected file."""
+
+    reason: str
+
+
+#: What a leaf gives for a record.
+LeafValue: TypeAlias = Kept | Rejected
+
+
+@dataclass(frozen=True)
+class MappingRun:
+    """What the values of one file of a run depend on, beside its records."""
+
+    #: When the run started, in the time zone of the mapping: `run_date` and
+    #: `run_started_at`; `None` when the mapping has no time zone.
+    started_at: datetime | None
+    #: The value of `files.split_by` this file holds; `None` without one.
+    split: str | None
+    #: The variables the flow gives, by name.
+    variables: Mapping[str, Constant]
+
+    def variable(self, name: str) -> JsonValue:
+        """The value of the variable `name`: `split`, `run_date`,
+        `run_started_at`, or a variable of the flow."""
+        started = self.started_at
+        if name == "split":
+            return self.split
+        if name == "run_date":
+            return started.date().isoformat() if started else None
+        if name == "run_started_at":
+            return started.isoformat(timespec="seconds") if started else None
+        return self.variables.get(name)
+
+
+@dataclass(frozen=True)
+class _Rule:
+    """How a checked leaf computes its value."""
+
+    column: str | None = None
+    constant: Constant | None = None
+    var: str | None = None
+    add_months: int | None = None
+    default: Constant | None = None
+    table: Mapping[str, Constant] | None = None
+    unmatched: Constant | None = None
+    #: A template, cut into text and `{column}` parts.
+    template: tuple[_Part, ...] | None = None
+
+
+@dataclass(frozen=True)
+class MappingLeaf:
+    """A leaf of a checked mapping: one value of the document."""
+
+    #: Its name in the document, without the `@` of an attribute or the `=`
+    #: that escapes a reserved word.
+    name: str
+    #: Whether the mapping writes it `@name`: an attribute in XML.
+    is_attribute: bool
+    #: The path of the repeated node its value is a key of (`references`).
+    references: str | None = None
+    _rule: _Rule = field(default=_Rule(), repr=False)
+
+    def value(self, record: Mapping[str, JsonValue], run: MappingRun) -> LeafValue:
+        """The value of this leaf for `record`, a record of the nearest repeated
+        node above; `references` is checked against the other records later."""
+        value = self._source(record, run)
+        if self._rule.add_months is not None and value is not None:
+            moved = _add_months(value, self._rule.add_months)
+            if moved is None:
+                return Rejected(f"{_as_text(value)!r} is not a date YYYY-MM-DD")
+            value = moved
+        if value is None:
+            return Kept(self._rule.default)
+        return self._looked_up(value)
+
+    def _looked_up(self, value: JsonValue) -> LeafValue:
+        """`value` through the `table` of this leaf, if it has one."""
+        table = self._rule.table
+        if table is None:
+            return Kept(value)
+        text = _as_text(value)
+        if text in table:
+            return Kept(table.get(text))
+        if self._rule.unmatched is not None:
+            return Kept(self._rule.unmatched)
+        return Rejected(f"{text!r} is not in the table")
+
+    def _source(self, record: Mapping[str, JsonValue], run: MappingRun) -> JsonValue:
+        """The value of the source of this leaf, before its modifiers."""
+        rule = self._rule
+        if rule.column is not None:
+            return record.get(rule.column)
+        if rule.template is not None:
+            return _fill(rule.template, record)
+        if rule.var is not None:
+            return run.variable(rule.var)
+        return rule.constant
+
+
+@dataclass(frozen=True)
+class MappingNode:
+    """A node of a checked mapping."""
+
+    #: Its name in the document, without the `=` that escapes a reserved word.
+    name: str
+    #: The names from the root down to it, `/` between them; `""` for the document.
+    path: str
+    #: Its nodes and leaves, in the order of the mapping.
+    children: tuple[MappingNode | MappingLeaf, ...]
+    #: The stream of a repeated node: one node per record; `None` otherwise.
+    stream: str | None = None
+    #: The columns that identify a record of its stream.
+    key: tuple[str, ...] | None = None
+    #: The columns that hold the key of the repeated node above.
+    parent: tuple[str, ...] | None = None
+    #: Whether it keeps only the records a kept leaf references.
+    only_referenced: bool = False
+
+
+@dataclass(frozen=True)
 class DocumentMapping:
     """A mapping, read once and checked against the streams it reads."""
 
-    #: The name of the root of the document.
-    root: str
+    #: The variables the flow gives, by name.
+    variables: Mapping[str, Constant]
+    #: The time zone of `run_date` and `run_started_at`.
+    timezone: ZoneInfo | None
+    #: The document: a node without a name, whose children are the keys of
+    #: `document` (XML wants one, its root).
+    document: MappingNode
+
+    def run(self, *, started_at: datetime, split: str | None) -> MappingRun:
+        """The run of one file: when the run started, and its split value."""
+        if started_at.tzinfo is None:
+            # A naive time would be read in the time zone of the worker.
+            raise ValueError("started_at needs a time zone")
+        local = started_at.astimezone(self.timezone) if self.timezone is not None else None
+        return MappingRun(local, split, self.variables)
 
     @classmethod
     def parse(
@@ -139,11 +382,12 @@ class DocumentMapping:
         value: JsonValue,
         *,
         columns: Mapping[str, frozenset[str]],
-        variables: frozenset[str],
+        variables: Mapping[str, Constant],
         timezone: ZoneInfo | None,
     ) -> DocumentMapping:
         """Reads `value`, a mapping already decoded, against the columns of each
         stream the step consumes and the variables the flow gives."""
+        names = frozenset(variables)
         if not isinstance(value, dict):
             raise DocumentMappingError((MappingProblem("", MappingCode.VERSION),))
         files = value.get("files")
@@ -151,7 +395,7 @@ class DocumentMapping:
         split = split_by.get("from") if isinstance(split_by, dict) else None
         check = _Check(
             columns,
-            variables if split_by is None else variables | {"split"},
+            names if split_by is None else names | {"split"},
             timezone,
             split if isinstance(split, str) else None,
         )
@@ -170,8 +414,11 @@ class DocumentMapping:
         check.document(document)
         if check.found:
             raise DocumentMappingError(tuple(check.found))
-        root = next(iter(document), "") if isinstance(document, dict) else ""
-        return cls(root=root)
+        return cls(
+            variables=dict(variables),
+            timezone=timezone,
+            document=check.build("", (), cast("dict[str, JsonValue]", document)),
+        )
 
 
 @dataclass(frozen=True)
@@ -390,6 +637,36 @@ class _Check:
                 self.add(node.at, MappingCode.KEY)
             elif isinstance(node.key, list) and len(node.key) != 1:
                 self.add(at, MappingCode.REFERENCES)
+
+    def build(self, key: str, trail: tuple[str, ...], node: dict[str, JsonValue]) -> MappingNode:
+        """The node of a mapping this check found no problem in."""
+        children: list[MappingNode | MappingLeaf] = []
+        for name, child in node.items():
+            if name in _CONTROLS or not isinstance(child, dict):
+                continue
+            plain = name.removeprefix("@").removeprefix("=")
+            if self.is_leaf(child):
+                children.append(
+                    MappingLeaf(plain, name.startswith("@"), self.target(child), _rule_of(child))
+                )
+            else:
+                children.append(self.build(name, (*trail, plain), child))
+        parent = node.get("parent")
+        return MappingNode(
+            key.removeprefix("="),
+            "/".join(trail),
+            tuple(children),
+            _text(node.get("from")),
+            _columns(node.get("key")),
+            _columns(next(iter(parent.values()), None) if isinstance(parent, dict) else None),
+            node.get("only_referenced") is True,
+        )
+
+    def target(self, leaf: dict[str, JsonValue]) -> str | None:
+        """The path of the repeated node a checked leaf references."""
+        name = leaf.get("references")
+        found = self.resolve(name) if isinstance(name, str) else []
+        return next((node.path for node in found), None)
 
     def resolve(self, target: str) -> list[_Repeated]:
         """The repeated nodes `target` names: by its path when it has a `/`,

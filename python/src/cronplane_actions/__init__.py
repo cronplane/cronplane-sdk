@@ -27,7 +27,18 @@ from ._errors import (
 )
 from ._http import Egress, HttpClient, Response, is_public
 from ._json import JsonValue
-from ._mapping import DocumentMapping, DocumentMappingError, MappingCode, MappingProblem
+from ._mapping import (
+    DocumentMapping,
+    DocumentMappingError,
+    Kept,
+    LeafValue,
+    MappingCode,
+    MappingLeaf,
+    MappingNode,
+    MappingProblem,
+    MappingRun,
+    Rejected,
+)
 from ._network import AllowedHosts
 from ._schema import Problem, RecordSchema
 from ._smtp import SmtpClient
@@ -51,13 +62,19 @@ __all__ = [
     "InputError",
     "Inputs",
     "JsonValue",
+    "Kept",
+    "LeafValue",
     "MappingCode",
+    "MappingLeaf",
+    "MappingNode",
     "MappingProblem",
+    "MappingRun",
     "Network",
     "OutputError",
     "Outputs",
     "Problem",
     "RecordSchema",
+    "Rejected",
     "RejectedError",
     "Response",
     "Scalar",

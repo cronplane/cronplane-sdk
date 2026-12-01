@@ -4,13 +4,21 @@ passes (`contract/mapping/cases.json`), and what this library adds to them."""
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from cronplane_actions import DocumentMapping, DocumentMappingError
+from cronplane_actions import (
+    DocumentMapping,
+    DocumentMappingError,
+    Kept,
+    MappingLeaf,
+    MappingNode,
+    Rejected,
+)
 from cronplane_actions._json import JsonValue
 from cronplane_actions._mapping import (
     MAX_DEPTH,
@@ -29,6 +37,7 @@ _CASES = cast(
 _ACCEPTED = cast("list[dict[str, JsonValue]]", _CASES["accepted"])
 _REFUSED = cast("list[dict[str, JsonValue]]", _CASES["refused"])
 _RESERVED = cast("list[str]", _CASES["reserved"])
+_VALUES = cast("list[dict[str, JsonValue]]", _CASES["values"])
 _LIMITS = cast("dict[str, int]", _CASES["limits"])
 
 
@@ -37,9 +46,7 @@ def _problems(document: JsonValue) -> list[tuple[str, str]]:
     without columns; none when it is accepted."""
     mapping: JsonValue = {"version": 1, "document": document}
     try:
-        DocumentMapping.parse(
-            mapping, columns={"rows": frozenset()}, variables=frozenset(), timezone=None
-        )
+        DocumentMapping.parse(mapping, columns={"rows": frozenset()}, variables={}, timezone=None)
     except DocumentMappingError as refused:
         return [(p.at, str(p.code)) for p in refused.problems]
     return []
@@ -59,14 +66,14 @@ def _parse(case: dict[str, JsonValue]) -> DocumentMapping:
     return DocumentMapping.parse(
         case["mapping"],
         columns={stream: frozenset(names) for stream, names in columns.items()},
-        variables=frozenset(cast("list[str]", case["variables"])),
+        variables=cast("dict[str, str]", case["variables"]),
         timezone=ZoneInfo(timezone) if isinstance(timezone, str) else None,
     )
 
 
 @pytest.mark.parametrize("case", _ACCEPTED, ids=lambda c: str(c["name"]))
 def test_an_accepted_mapping_gives_its_root(case: dict[str, JsonValue]) -> None:
-    assert _parse(case).root == case["root"]
+    assert [child.name for child in _parse(case).document.children] == [case["root"]]
 
 
 @pytest.mark.parametrize("case", _REFUSED, ids=lambda c: str(c["name"]))
@@ -90,7 +97,7 @@ def test_a_reserved_word_written_as_a_child_is_refused(word: str) -> None:
         "document": {"box": {"item": {"label": {"value": "x"}, word: child}}},
     }
     with pytest.raises(DocumentMappingError) as refused:
-        DocumentMapping.parse(mapping, columns={}, variables=frozenset(), timezone=None)
+        DocumentMapping.parse(mapping, columns={}, variables={}, timezone=None)
     found = [(p.at, str(p.code)) for p in refused.value.problems]
     assert found == [(f"document.box.item.{word}", "reserved")]
 
@@ -105,7 +112,7 @@ def test_add_months_that_yaml_reads_as_infinity_is_refused(months: float) -> Non
     }
     with pytest.raises(DocumentMappingError) as refused:
         DocumentMapping.parse(
-            mapping, columns={"rows": frozenset({"d"})}, variables=frozenset(), timezone=None
+            mapping, columns={"rows": frozenset({"d"})}, variables={}, timezone=None
         )
     found = [(p.at, str(p.code)) for p in refused.value.problems]
     assert found == [("document.rows.row.@a.add_months", "reserved")]
@@ -183,3 +190,125 @@ def test_a_text_longer_than_the_limit_is_refused(kind: str) -> None:
 def test_a_mapping_far_deeper_than_the_limit_is_refused_without_recursing_into_it() -> None:
     problems = _problems({"root": _nested(100_000)})
     assert problems == [("document.root" + ".n" * MAX_DEPTH, "too_large")]
+
+
+def _checked(document: JsonValue, **columns: list[str]) -> DocumentMapping:
+    """The checked mapping of `document`, its streams given by name."""
+    return DocumentMapping.parse(
+        {"version": 1, "document": document},
+        columns={stream: frozenset(names) for stream, names in columns.items()},
+        variables={},
+        timezone=None,
+    )
+
+
+def test_a_node_keeps_its_children_in_the_order_of_the_mapping() -> None:
+    [root] = _checked(
+        {"note": {"@lang": {"value": "fr"}, "=key": {"value": "k"}, "body": {"p": {"value": "x"}}}}
+    ).document.children
+    assert isinstance(root, MappingNode)
+    kinds = [
+        (child.name, type(child).__name__, isinstance(child, MappingLeaf) and child.is_attribute)
+        for child in root.children
+    ]
+    assert kinds == [
+        ("lang", "MappingLeaf", True),
+        ("key", "MappingLeaf", False),
+        ("body", "MappingNode", False),
+    ]
+    body = root.children[2]
+    assert isinstance(body, MappingNode)
+    assert [child.name for child in body.children] == ["p"]
+
+
+def _child(node: MappingNode | MappingLeaf, name: str) -> MappingNode | MappingLeaf:
+    assert isinstance(node, MappingNode)
+    [found] = [child for child in node.children if child.name == name]
+    return found
+
+
+def test_a_repeated_node_keeps_its_stream_key_parent_and_references() -> None:
+    mapping = _checked(
+        {
+            "book": {
+                "client": {
+                    "from": "clients",
+                    "key": ["id"],
+                    "only_referenced": True,
+                    "@id": {"column": "id"},
+                    "address": {
+                        "from": "addresses",
+                        "parent": {"client": "client_id"},
+                        "@city": {"column": "city"},
+                    },
+                },
+                "order": {
+                    "from": "orders",
+                    "@client": {"column": "client_id", "references": "client"},
+                },
+            }
+        },
+        clients=["id"],
+        addresses=["client_id", "city"],
+        orders=["client_id"],
+    )
+    book = _child(mapping.document, "book")
+    assert isinstance(book, MappingNode)
+    client = _child(book, "client")
+    address = _child(client, "address")
+    assert isinstance(client, MappingNode)
+    assert isinstance(address, MappingNode)
+    assert (client.path, client.stream, client.key, client.only_referenced) == (
+        "book/client",
+        "clients",
+        ("id",),
+        True,
+    )
+    assert (address.stream, address.key, address.parent) == ("addresses", None, ("client_id",))
+    assert (book.stream, book.only_referenced) == (None, False)
+    reference = _child(_child(book, "order"), "client")
+    assert isinstance(reference, MappingLeaf)
+    assert reference.references == "book/client"
+
+
+def _leaf(mapping: DocumentMapping, path: str) -> MappingLeaf:
+    """The leaf at `path`: the names from the root down, `/` between them, `@`
+    before an attribute."""
+    node: MappingNode | MappingLeaf = mapping.document
+    for name in path.split("/"):
+        assert isinstance(node, MappingNode)
+        [node] = [
+            child
+            for child in node.children
+            if (
+                f"@{child.name}"
+                if isinstance(child, MappingLeaf) and child.is_attribute
+                else child.name
+            )
+            == name
+        ]
+    assert isinstance(node, MappingLeaf)
+    return node
+
+
+@pytest.mark.parametrize("case", _VALUES, ids=lambda c: str(c["name"]))
+def test_a_leaf_gives_its_value_for_a_record(case: dict[str, JsonValue]) -> None:
+    mapping = _parse(case)
+    split = case["split"]
+    run = mapping.run(
+        started_at=datetime.fromisoformat(str(case["started_at"])),
+        split=split if isinstance(split, str) else None,
+    )
+    value = _leaf(mapping, str(case["leaf"])).value(
+        cast("dict[str, JsonValue]", case["record"]), run
+    )
+    if "kept" in case:
+        assert value == Kept(case["kept"])
+    else:
+        assert isinstance(value, Rejected)
+
+
+def test_a_run_without_time_zone_is_refused() -> None:
+    mapping = _checked({"note": {"text": {"value": "x"}}})
+    with pytest.raises(ValueError, match="time zone"):
+        mapping.run(started_at=datetime(2026, 12, 8, 3, 0), split=None)

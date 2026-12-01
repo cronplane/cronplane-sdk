@@ -35,7 +35,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -52,7 +52,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -72,7 +72,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -100,7 +100,7 @@
           "agency"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -120,9 +120,9 @@
         }
       },
       "columns": {},
-      "variables": [
-        "client"
-      ],
+      "variables": {
+        "client": "<client>"
+      },
       "timezone": null,
       "root": "note"
     },
@@ -142,7 +142,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": "Europe/Paris",
       "root": "note"
     },
@@ -162,7 +162,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -186,7 +186,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "orders"
     },
@@ -213,7 +213,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "orders"
     },
@@ -254,7 +254,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "orders"
     },
@@ -300,7 +300,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "orders"
     },
@@ -346,7 +346,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "book"
     },
@@ -379,7 +379,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "book"
     },
@@ -421,7 +421,7 @@
           "key_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "box"
     },
@@ -477,7 +477,7 @@
           "fin"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "parametres"
     },
@@ -568,7 +568,7 @@
           "address_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "book"
     },
@@ -630,7 +630,7 @@
           "address_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "book"
     },
@@ -686,7 +686,7 @@
           "sale_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "book"
     },
@@ -714,7 +714,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "orders"
     },
@@ -734,7 +734,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -757,7 +757,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -784,7 +784,7 @@
           "agency"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "note"
     },
@@ -804,7 +804,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": "Europe/Paris",
       "root": "note"
     },
@@ -835,7 +835,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "people"
     },
@@ -869,7 +869,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "people"
     },
@@ -903,7 +903,7 @@
           "signed"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "bookings"
     },
@@ -998,7 +998,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "root": "file"
     }
@@ -1010,7 +1010,7 @@
         1
       ],
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1031,7 +1031,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1053,7 +1053,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1075,7 +1075,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1097,7 +1097,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1119,7 +1119,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1134,7 +1134,7 @@
         "version": 1
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1150,7 +1150,7 @@
         "document": {}
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1173,7 +1173,7 @@
         "title": "x"
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1198,7 +1198,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1214,7 +1214,7 @@
         "version": 2
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1247,7 +1247,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1272,9 +1272,9 @@
         }
       },
       "columns": {},
-      "variables": [
-        "customer"
-      ],
+      "variables": {
+        "customer": "<customer>"
+      },
       "timezone": null,
       "problems": [
         {
@@ -1299,7 +1299,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1331,7 +1331,7 @@
           "agency"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1363,7 +1363,7 @@
           "agency"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1389,7 +1389,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1422,7 +1422,7 @@
           "agency"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1445,7 +1445,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1470,7 +1470,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1495,7 +1495,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1524,7 +1524,7 @@
           "agency"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1548,7 +1548,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1577,7 +1577,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1608,7 +1608,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1640,7 +1640,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1670,7 +1670,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1702,7 +1702,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1735,7 +1735,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1765,7 +1765,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1797,7 +1797,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1826,7 +1826,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1869,7 +1869,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1915,7 +1915,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -1965,7 +1965,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2007,7 +2007,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2052,7 +2052,7 @@
           "sku"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2087,7 +2087,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2134,7 +2134,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2185,7 +2185,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2233,7 +2233,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2249,7 +2249,7 @@
         "document": "note"
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2269,7 +2269,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2309,7 +2309,7 @@
           "fin"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2336,7 +2336,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2382,7 +2382,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2478,7 +2478,7 @@
           "address_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2526,7 +2526,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2569,7 +2569,7 @@
           "customer_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2630,7 +2630,7 @@
           "sale_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2691,7 +2691,7 @@
           "sale_id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2720,7 +2720,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2746,7 +2746,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2772,7 +2772,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2802,7 +2802,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2832,7 +2832,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2862,7 +2862,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2892,7 +2892,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2922,7 +2922,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2952,7 +2952,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -2982,7 +2982,7 @@
           "year"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3007,7 +3007,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3029,7 +3029,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3053,7 +3053,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3075,9 +3075,9 @@
         }
       },
       "columns": {},
-      "variables": [
-        "customer"
-      ],
+      "variables": {
+        "customer": "<customer>"
+      },
       "timezone": null,
       "problems": [
         {
@@ -3099,7 +3099,7 @@
         }
       },
       "columns": {},
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3130,7 +3130,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3163,7 +3163,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3198,7 +3198,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3231,7 +3231,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3262,7 +3262,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3293,7 +3293,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3327,7 +3327,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3363,7 +3363,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3397,7 +3397,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3433,7 +3433,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3464,7 +3464,7 @@
           "signed"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3495,7 +3495,7 @@
           "signed"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3526,7 +3526,7 @@
           "signed"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3557,7 +3557,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3587,7 +3587,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3617,7 +3617,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3647,7 +3647,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3678,7 +3678,7 @@
           "title"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3742,7 +3742,7 @@
           "id"
         ]
       },
-      "variables": [],
+      "variables": {},
       "timezone": null,
       "problems": [
         {
@@ -3860,6 +3860,1148 @@
           "code": "unknown_column"
         }
       ]
+    }
+  ],
+  "values": [
+    {
+      "name": "a column gives the value of its record",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "orders/order/@id",
+      "record": {
+        "id": 42
+      },
+      "kept": 42
+    },
+    {
+      "name": "a column the record does not hold gives null",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {},
+      "kept": null
+    },
+    {
+      "name": "a constant",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "value": "EUR"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "EUR"
+    },
+    {
+      "name": "a template writes its columns as text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "template": "{s}-{id}/{x}:{b}:{n} {{ok}}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id",
+          "n",
+          "x",
+          "b",
+          "s"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 12,
+        "x": 1.5,
+        "b": true,
+        "n": 3.0,
+        "s": "A"
+      },
+      "kept": "A-12/1.5:true:3 {ok}"
+    },
+    {
+      "name": "a template with a null column gives null",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "template": "{id}-{n}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id",
+          "n"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1,
+        "n": null
+      },
+      "kept": null
+    },
+    {
+      "name": "a var gives the value the flow gives",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "sender"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {
+        "sender": "#ACME"
+      },
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "#ACME"
+    },
+    {
+      "name": "split gives the value of the file",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "split"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "rows",
+            "column": "agency"
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id",
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": "CONS-7",
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "CONS-7"
+    },
+    {
+      "name": "run_date in the time zone of the mapping: 23:30 UTC is the next day in Paris",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "run_date"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": "Europe/Paris",
+      "started_at": "2026-12-07T23:30:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "2026-12-08"
+    },
+    {
+      "name": "run_started_at in winter, with its offset",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "run_started_at"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": "Europe/Paris",
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "2026-12-08T03:00:00+01:00"
+    },
+    {
+      "name": "run_started_at in summer, with its offset",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "run_started_at"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": "Europe/Paris",
+      "started_at": "2026-07-08T02:00:00.123456Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "2026-07-08T04:00:00+02:00"
+    },
+    {
+      "name": "add_months moves a date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": -6
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-12-08"
+      },
+      "kept": "2026-06-08"
+    },
+    {
+      "name": "add_months -6 from 2026-08-31",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": -6
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-08-31"
+      },
+      "kept": "2026-02-28"
+    },
+    {
+      "name": "add_months -6 from 2028-08-31",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": -6
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2028-08-31"
+      },
+      "kept": "2028-02-29"
+    },
+    {
+      "name": "add_months 1 from 2026-01-31",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-01-31"
+      },
+      "kept": "2026-02-28"
+    },
+    {
+      "name": "add_months 2 from 2026-11-15",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 2
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-11-15"
+      },
+      "kept": "2027-01-15"
+    },
+    {
+      "name": "add_months rejects \"08/12/2026\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "08/12/2026"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"2026-02-30\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-02-30"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"２０２６-01-01\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "２０２６-01-01"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects 20261208, which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": 20261208
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months leaves null as null",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": null
+      },
+      "kept": null
+    },
+    {
+      "name": "add_months on the run date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "run_date",
+                "add_months": -6
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": "Europe/Paris",
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "2026-06-08"
+    },
+    {
+      "name": "a null value takes default, written as it is",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "M": "MON",
+                  "INC": "never"
+                },
+                "default": "INC"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": null
+      },
+      "kept": "INC"
+    },
+    {
+      "name": "table gives the value of its entry",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "M": "MON",
+                  "MME": "MME"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": "M"
+      },
+      "kept": "MON"
+    },
+    {
+      "name": "table finds true by its text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "true": "OUI",
+                  "false": "NON",
+                  "12": "douze",
+                  "1.5": "un et demi",
+                  "": "vide"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": true
+      },
+      "kept": "OUI"
+    },
+    {
+      "name": "table finds false by its text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "true": "OUI",
+                  "false": "NON",
+                  "12": "douze",
+                  "1.5": "un et demi",
+                  "": "vide"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": false
+      },
+      "kept": "NON"
+    },
+    {
+      "name": "table finds 12 by its text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "true": "OUI",
+                  "false": "NON",
+                  "12": "douze",
+                  "1.5": "un et demi",
+                  "": "vide"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": 12
+      },
+      "kept": "douze"
+    },
+    {
+      "name": "table finds 12.0 by its text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "true": "OUI",
+                  "false": "NON",
+                  "12": "douze",
+                  "1.5": "un et demi",
+                  "": "vide"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": 12.0
+      },
+      "kept": "douze"
+    },
+    {
+      "name": "table finds 1.5 by its text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "true": "OUI",
+                  "false": "NON",
+                  "12": "douze",
+                  "1.5": "un et demi",
+                  "": "vide"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": 1.5
+      },
+      "kept": "un et demi"
+    },
+    {
+      "name": "table finds \"\" by its text",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "true": "OUI",
+                  "false": "NON",
+                  "12": "douze",
+                  "1.5": "un et demi",
+                  "": "vide"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": ""
+      },
+      "kept": "vide"
+    },
+    {
+      "name": "a value not in the table takes unmatched",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "M": "MON"
+                },
+                "unmatched": "INC"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": "MLLE"
+      },
+      "kept": "INC"
+    },
+    {
+      "name": "a value not in the table, without unmatched, is rejected",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "M": "MON"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": "MLLE"
+      },
+      "rejected": true
+    },
+    {
+      "name": "an empty text is not null: it is written",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "default": "x"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "t": ""
+      },
+      "kept": ""
+    },
+    {
+      "name": "add_months rejects 0001-01-15 moved by -1: past the years a date has",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": -1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "0001-01-15"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects 9999-12-15 moved by 1: past the years a date has",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "9999-12-15"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months reaches the first month of year 1",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": -1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "0001-02-28"
+      },
+      "kept": "0001-01-28"
     }
   ]
 }
