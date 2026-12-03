@@ -4,6 +4,7 @@ passes (`contract/mapping/cases.json`), and what this library adds to them."""
 from __future__ import annotations
 
 import json
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import cast
@@ -12,12 +13,14 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from cronplane_actions import (
+    DocumentElement,
     DocumentMapping,
     DocumentMappingError,
     Kept,
     MappingLeaf,
     MappingNode,
     Rejected,
+    ResolutionError,
 )
 from cronplane_actions._json import JsonValue
 from cronplane_actions._mapping import (
@@ -38,6 +41,7 @@ _ACCEPTED = cast("list[dict[str, JsonValue]]", _CASES["accepted"])
 _REFUSED = cast("list[dict[str, JsonValue]]", _CASES["refused"])
 _RESERVED = cast("list[str]", _CASES["reserved"])
 _VALUES = cast("list[dict[str, JsonValue]]", _CASES["values"])
+_DOCUMENTS = cast("list[dict[str, JsonValue]]", _CASES["documents"])
 _LIMITS = cast("dict[str, int]", _CASES["limits"])
 
 
@@ -312,3 +316,112 @@ def test_a_run_without_time_zone_is_refused() -> None:
     mapping = _checked({"note": {"text": {"value": "x"}}})
     with pytest.raises(ValueError, match="time zone"):
         mapping.run(started_at=datetime(2026, 12, 8, 3, 0), split=None)
+
+
+def _element(element: DocumentElement) -> JsonValue:
+    """An element as the contract writes it: its node, its values that are not
+    null (`@` before an attribute), and its children in the order of the mapping."""
+    values: dict[str, JsonValue] = {
+        (f"@{leaf.name}" if leaf.is_attribute else leaf.name): value
+        for leaf, value in element.values
+        if value is not None
+    }
+    children: list[JsonValue] = [_element(child) for group in element.children for child in group]
+    return {"node": element.node.name, "values": values, "children": children}
+
+
+@pytest.mark.parametrize("case", _DOCUMENTS, ids=lambda c: str(c["name"]))
+def test_a_mapping_resolves_its_records_into_files(
+    case: dict[str, JsonValue], tmp_path: Path
+) -> None:
+    mapping = _parse(case)
+    required = set(cast("list[str]", case["required"]))
+    streams = cast("dict[str, list[dict[str, JsonValue]]]", case["streams"])
+    with mapping.resolve(
+        workdir=tmp_path,
+        started_at=datetime.fromisoformat(str(case["started_at"])),
+        required=lambda leaf: leaf.path in required,
+    ) as resolution:
+        for stream, records in streams.items():
+            resolution.load(stream, records)
+        files = [
+            {
+                "name": file.name,
+                "split": file.split,
+                "document": [_element(element) for element in file.document],
+            }
+            for file in resolution.files()
+        ]
+        rejections = [
+            {"stream": rejection.stream, "record": rejection.record}
+            for rejection in resolution.rejections()
+        ]
+    assert files == case["files"]
+    expected = cast("list[JsonValue]", case["rejections"])
+    assert sorted(map(json.dumps, rejections)) == sorted(map(json.dumps, expected))
+
+
+def test_a_record_under_a_rejected_record_says_so(tmp_path: Path) -> None:
+    mapping = _checked(
+        {
+            "orders": {
+                "order": {
+                    "from": "orders",
+                    "key": ["id"],
+                    "@state": {"column": "state", "table": {"A": "OPEN"}},
+                    "line": {"from": "lines", "parent": {"order": "order_id"}, "@n": {"value": 1}},
+                }
+            }
+        },
+        orders=["id", "state"],
+        lines=["order_id"],
+    )
+    started = datetime.fromisoformat("2026-12-08T02:00:00Z")
+    with mapping.resolve(workdir=tmp_path, started_at=started, required=lambda _: False) as found:
+        found.load("orders", [{"id": 2, "state": "X"}])
+        found.load("lines", [{"order_id": 2}])
+        reasons = {rejection.stream: rejection.reason for rejection in found.rejections()}
+    assert reasons == {
+        "orders": "orders/order/@state: 'X' is not in the table",
+        "lines": "orders/order/line: its parent is rejected",
+    }
+
+
+def _split_files(tmp_path: Path, name: str, agencies: list[str]) -> list[str | None]:
+    mapping = DocumentMapping.parse(
+        {
+            "version": 1,
+            "files": {"split_by": {"from": "bookings", "column": "agency"}, "name": name},
+            "document": {"file": {"booking": {"from": "bookings", "@id": {"column": "agency"}}}},
+        },
+        columns={"bookings": frozenset({"agency"})},
+        variables={},
+        timezone=None,
+    )
+    started = datetime.fromisoformat("2026-12-08T02:00:00Z")
+    with mapping.resolve(workdir=tmp_path, started_at=started, required=lambda _: False) as found:
+        found.load("bookings", [{"agency": agency} for agency in agencies])
+        return [file.name for file in found.files()]
+
+
+def test_two_files_of_the_same_name_fail_the_resolution(tmp_path: Path) -> None:
+    with pytest.raises(ResolutionError, match=r"out_a_b\.xml"):
+        _split_files(tmp_path, "out_{split}.xml", ["a/b", "a b"])
+
+
+def test_a_file_name_of_255_bytes_is_kept_one_more_fails(tmp_path: Path) -> None:
+    assert _split_files(tmp_path, "{split}", ["a" * 255]) == ["a" * 255]
+    with pytest.raises(ResolutionError, match="255"):
+        _split_files(tmp_path, "{split}", ["a" * 256])
+
+
+@pytest.mark.parametrize("split", ["..", ".", ""])
+def test_a_file_name_that_names_a_folder_or_nothing_fails_the_resolution(
+    tmp_path: Path, split: str
+) -> None:
+    with pytest.raises(ResolutionError, match=rf"file name '{re.escape(split)}' names no file"):
+        _split_files(tmp_path, "{split}", [split])
+
+
+def test_a_file_name_with_dots_that_names_a_file_is_kept(tmp_path: Path) -> None:
+    assert _split_files(tmp_path, "{split}", ["...", "a.", ".a"]) == ["...", "a.", ".a"]

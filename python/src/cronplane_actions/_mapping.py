@@ -11,11 +11,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
-from typing import Final, TypeAlias, TypeGuard, cast
+from typing import TYPE_CHECKING, Final, TypeAlias, TypeGuard, cast
 from zoneinfo import ZoneInfo
 
 from ._errors import ActionError
 from ._json import JsonValue
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ._resolution import Resolution
 
 #: The deepest document accepted: its root is at depth 1.
 MAX_DEPTH: Final = 32
@@ -89,7 +94,7 @@ def _fill(parts: tuple[_Part, ...], record: Mapping[str, JsonValue]) -> str | No
         value = record.get(part.column)
         if value is None:
             return None
-        texts.append(_as_text(value))
+        texts.append(as_text(value))
     return "".join(texts)
 
 
@@ -110,7 +115,15 @@ def _add_months(value: JsonValue, months: int) -> str | None:
     return date(year, month + 1, min(day.day, last)).isoformat()
 
 
-def _as_text(value: JsonValue) -> str:
+def fill_variables(template: str, run: MappingRun) -> str:
+    """A checked template of variables (a file name) filled from `run`."""
+    parts = _parts(template)
+    return "".join(
+        part.text if part.column is None else as_text(run.variable(part.column)) for part in parts
+    )
+
+
+def as_text(value: JsonValue) -> str:
     """A value as a template or a table reads it: JSON's text, a whole number
     without a fraction (as every language reads JSON), text as it is."""
     if isinstance(value, str):
@@ -295,6 +308,9 @@ class MappingLeaf:
     name: str
     #: Whether the mapping writes it `@name`: an attribute in XML.
     is_attribute: bool
+    #: The names from the root down to it, `/` between them, `@` before an
+    #: attribute: `orders/order/@id`.
+    path: str
     #: The path of the repeated node its value is a key of (`references`).
     references: str | None = None
     _rule: _Rule = field(default=_Rule(), repr=False)
@@ -306,7 +322,7 @@ class MappingLeaf:
         if self._rule.add_months is not None and value is not None:
             moved = _add_months(value, self._rule.add_months)
             if moved is None:
-                return Rejected(f"{_as_text(value)!r} is not a date YYYY-MM-DD")
+                return Rejected(f"{as_text(value)!r} is not a date YYYY-MM-DD")
             value = moved
         if value is None:
             return Kept(self._rule.default)
@@ -317,7 +333,7 @@ class MappingLeaf:
         table = self._rule.table
         if table is None:
             return Kept(value)
-        text = _as_text(value)
+        text = as_text(value)
         if text in table:
             return Kept(table.get(text))
         if self._rule.unmatched is not None:
@@ -367,6 +383,24 @@ class DocumentMapping:
     #: The document: a node without a name, whose children are the keys of
     #: `document` (XML wants one, its root).
     document: MappingNode
+    #: `files.split_by`: the stream split and its column; `None` without one.
+    split_by: tuple[str, str] | None = None
+    #: `files.name`, a template of the variables; `None` without one.
+    file_name: str | None = None
+
+    def resolve(
+        self,
+        *,
+        workdir: Path,
+        started_at: datetime,
+        required: Callable[[MappingLeaf], bool],
+    ) -> Resolution:
+        """Level 3: the records of the run, kept in a database in `workdir`
+        while the resolution is open, resolved into files and rejections.
+        `required` says whether the target needs a value for a leaf."""
+        from ._resolution import Resolution  # noqa: PLC0415 - sqlite3 only when used
+
+        return Resolution(self, workdir, started_at, required)
 
     def run(self, *, started_at: datetime, split: str | None) -> MappingRun:
         """The run of one file: when the run started, and its split value."""
@@ -393,6 +427,7 @@ class DocumentMapping:
         files = value.get("files")
         split_by = files.get("split_by") if isinstance(files, dict) else None
         split = split_by.get("from") if isinstance(split_by, dict) else None
+        split_column = split_by.get("column") if isinstance(split_by, dict) else None
         check = _Check(
             columns,
             names if split_by is None else names | {"split"},
@@ -418,6 +453,8 @@ class DocumentMapping:
             variables=dict(variables),
             timezone=timezone,
             document=check.build("", (), cast("dict[str, JsonValue]", document)),
+            split_by=(split, str(split_column)) if isinstance(split, str) else None,
+            file_name=_text(files.get("name")) if isinstance(files, dict) else None,
         )
 
 
@@ -647,7 +684,13 @@ class _Check:
             plain = name.removeprefix("@").removeprefix("=")
             if self.is_leaf(child):
                 children.append(
-                    MappingLeaf(plain, name.startswith("@"), self.target(child), _rule_of(child))
+                    MappingLeaf(
+                        plain,
+                        name.startswith("@"),
+                        "/".join((*trail, name.removeprefix("="))),
+                        self.target(child),
+                        _rule_of(child),
+                    )
                 )
             else:
                 children.append(self.build(name, (*trail, plain), child))

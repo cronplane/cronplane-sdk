@@ -63,6 +63,13 @@ The rules:
 - `column` gives the value of the record (`null` when it lacks the column). `template` writes its columns as text: a string as it is, a whole number without a fraction (`3.0` is `3`), other values as JSON writes them (`true`, `1.5`); a null column makes the whole value `null`.
 - `var` gives a variable of the flow, `split`, or the time the run started in the time zone of the mapping: `run_date` (`YYYY-MM-DD`) and `run_started_at` (to the second, with its offset).
 - Then, in order: `add_months` moves a date `YYYY-MM-DD` and keeps it within its month (the 31st becomes the last day of a shorter month); a value that is no date, or a year out of 1 to 9999, is rejected. A null value takes `default`, written as it is. Else `table` finds the value by its text, as `template` writes it; a value not in the table takes `unmatched`, or is rejected without it. An empty text is not null.
+
+`documents` resolves the records of each stream (`streams`) into files. `required` lists the leaves whose target needs a value. A case expects `files`, each with its `name`, its `split` and its `document`, the elements at the top as `{"node", "values", "children"}` (values that are not null, `@` before an attribute; children in the order of the mapping), and `rejections`, the records left out (`stream`, `record`), in any order. The rules:
+
+- A repeated node writes one element per record of its stream it keeps, in the order of the stream; under another repeated node, only the records whose `parent` holds the key of the record above.
+- A record is left out, with its reason, when a leaf cannot write its value, when a value its target needs is null, when its key is null, when its parent is not kept (not found, or left out itself), when a value of `references` is not a key the target node keeps, or when its split value is null. Records of one key are one element when they write the same values; else the next ones are left out.
+- `only_referenced` writes only the records a written record references, in a chain. A record no one references is not written, and is not left out.
+- With `files.split_by`, there is one file per value of the column, in the order it first appears, with the records of that value, the records under them and what they reference. `files.name` fills its variables and keeps only `[A-Za-z0-9._-]`, each other character becoming `_`. Two files of one name, or a name longer than 255 bytes, fail the resolution.
 - A key the format does not know is `unknown_key`; a key of the format in the wrong form (`files: "x"`) is `reserved`; a required key missing is `missing_key`.
 
 ## `network/cases.json`: the hosts a step may reach

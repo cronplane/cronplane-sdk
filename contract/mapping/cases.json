@@ -5003,5 +5003,1837 @@
       },
       "kept": "0001-01-28"
     }
+  ],
+  "documents": [
+    {
+      "name": "a repeated node gives one element per record, in the order of its stream",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "id"
+              },
+              "total": {
+                "column": "total"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "total"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 2,
+            "total": 10
+          },
+          {
+            "id": 1,
+            "total": null
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "orders",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 2,
+                    "total": 10
+                  },
+                  "children": []
+                },
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "a repeated node under another takes the records whose parent is the record above",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1
+          },
+          {
+            "id": 2
+          }
+        ],
+        "lines": [
+          {
+            "order_id": 2,
+            "sku": "B"
+          },
+          {
+            "order_id": 1,
+            "sku": "A"
+          },
+          {
+            "order_id": 2,
+            "sku": "C"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "orders",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "A"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 2
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "B"
+                      },
+                      "children": []
+                    },
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "C"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "a record whose leaf cannot be written is rejected",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MON",
+                  "MME": "MME"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "title"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": 1,
+            "title": "M"
+          },
+          {
+            "id": 2,
+            "title": "MLLE"
+          },
+          {
+            "id": 3,
+            "title": "MME"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "people",
+              "values": {},
+              "children": [
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 1,
+                    "@title": "MON"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 3,
+                    "@title": "MME"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": 2,
+            "title": "MLLE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a record whose key is null is rejected",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@name": {
+                "column": "name"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "name"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": null,
+            "name": "Ada"
+          },
+          {
+            "id": 1,
+            "name": "Bob"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "people",
+              "values": {},
+              "children": [
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 1,
+                    "@name": "Bob"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": null,
+            "name": "Ada"
+          }
+        }
+      ]
+    },
+    {
+      "name": "records of the same key: one element when their values are the same, else the next ones are rejected",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "agency": {
+              "from": "bookings",
+              "key": [
+                "agency"
+              ],
+              "@id": {
+                "column": "agency"
+              }
+            },
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@name": {
+                "column": "name"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency"
+        ],
+        "people": [
+          "id",
+          "name"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7"
+          },
+          {
+            "id": 2,
+            "agency": "C7"
+          },
+          {
+            "id": 3,
+            "agency": "C9"
+          }
+        ],
+        "people": [
+          {
+            "id": 1,
+            "name": "Ada"
+          },
+          {
+            "id": 1,
+            "name": "Bob"
+          },
+          {
+            "id": 2,
+            "name": "Cy"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "agency",
+                  "values": {
+                    "@id": "C7"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "agency",
+                  "values": {
+                    "@id": "C9"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 1,
+                    "@name": "Ada"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 2,
+                    "@name": "Cy"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": 1,
+            "name": "Bob"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a record whose parent is not found is rejected",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1
+          }
+        ],
+        "lines": [
+          {
+            "order_id": 1,
+            "sku": "A"
+          },
+          {
+            "order_id": 9,
+            "sku": "Z"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "orders",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "A"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "lines",
+          "record": {
+            "order_id": 9,
+            "sku": "Z"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a whole number joins the same with or without a fraction",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "client": {
+              "from": "clients",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@client": {
+                "column": "client",
+                "references": "client"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "clients": [
+          "id"
+        ],
+        "orders": [
+          "id",
+          "client"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "clients": [
+          {
+            "id": 2
+          }
+        ],
+        "orders": [
+          {
+            "id": 1,
+            "client": 2.0
+          }
+        ],
+        "lines": [
+          {
+            "order_id": 1.0,
+            "sku": "A"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "client",
+                  "values": {
+                    "@id": 2
+                  },
+                  "children": []
+                },
+                {
+                  "node": "order",
+                  "values": {
+                    "@client": 2
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "A"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "a whole number in a list or an object joins the same with or without a fraction",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@n": {
+                "column": "n"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "n"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": [
+              {
+                "n": 1
+              }
+            ],
+            "n": 1
+          }
+        ],
+        "lines": [
+          {
+            "order_id": [
+              {
+                "n": 1.0
+              }
+            ],
+            "sku": "A"
+          },
+          {
+            "order_id": [
+              {
+                "n": 2
+              }
+            ],
+            "sku": "B"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "orders",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@n": 1
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "A"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "lines",
+          "record": {
+            "order_id": [
+              {
+                "n": 2
+              }
+            ],
+            "sku": "B"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a rejected record takes the records under it",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@state": {
+                "column": "state",
+                "table": {
+                  "A": "OPEN"
+                }
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "state"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "state": "A"
+          },
+          {
+            "id": 2,
+            "state": "X"
+          }
+        ],
+        "lines": [
+          {
+            "order_id": 1,
+            "sku": "A"
+          },
+          {
+            "order_id": 2,
+            "sku": "B"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "orders",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1,
+                    "@state": "OPEN"
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@sku": "A"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "orders",
+          "record": {
+            "id": 2,
+            "state": "X"
+          }
+        },
+        {
+          "stream": "lines",
+          "record": {
+            "order_id": 2,
+            "sku": "B"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a record whose reference is not found is rejected, even when its target comes after it",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@client": {
+                "column": "client_id",
+                "references": "client"
+              }
+            },
+            "client": {
+              "from": "clients",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "client_id"
+        ],
+        "clients": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "client_id": "C1"
+          },
+          {
+            "id": 2,
+            "client_id": "C9"
+          }
+        ],
+        "clients": [
+          {
+            "id": "C1"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1,
+                    "@client": "C1"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "client",
+                  "values": {
+                    "@id": "C1"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "orders",
+          "record": {
+            "id": 2,
+            "client_id": "C9"
+          }
+        }
+      ]
+    },
+    {
+      "name": "only_referenced writes the records a written record references, in a chain",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@product": {
+                "column": "product_id",
+                "references": "product"
+              }
+            },
+            "product": {
+              "from": "products",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              },
+              "@maker": {
+                "column": "maker_id",
+                "references": "maker"
+              }
+            },
+            "maker": {
+              "from": "makers",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "product_id"
+        ],
+        "products": [
+          "id",
+          "maker_id"
+        ],
+        "makers": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "product_id": "P1"
+          }
+        ],
+        "products": [
+          {
+            "id": "P1",
+            "maker_id": "M1"
+          },
+          {
+            "id": "P2",
+            "maker_id": "M2"
+          }
+        ],
+        "makers": [
+          {
+            "id": "M1"
+          },
+          {
+            "id": "M2"
+          },
+          {
+            "id": "M3"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1,
+                    "@product": "P1"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "product",
+                  "values": {
+                    "@id": "P1",
+                    "@maker": "M1"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "maker",
+                  "values": {
+                    "@id": "M1"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "split_by: one file per value, in the order it first appears, each with its records and what they reference",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "@to": {
+              "var": "split"
+            },
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@person": {
+                "column": "person_id",
+                "references": "person"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "booking": "booking_id"
+                },
+                "@n": {
+                  "column": "n"
+                }
+              }
+            },
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "out_{split}.xml"
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency",
+          "person_id"
+        ],
+        "lines": [
+          "booking_id",
+          "n"
+        ],
+        "people": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7",
+            "person_id": "P1"
+          },
+          {
+            "id": 2,
+            "agency": "C9",
+            "person_id": "P2"
+          },
+          {
+            "id": 3,
+            "agency": "C7",
+            "person_id": "P1"
+          }
+        ],
+        "lines": [
+          {
+            "booking_id": 2,
+            "n": 1
+          },
+          {
+            "booking_id": 1,
+            "n": 2
+          }
+        ],
+        "people": [
+          {
+            "id": "P1"
+          },
+          {
+            "id": "P2"
+          },
+          {
+            "id": "P3"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": "out_C7.xml",
+          "split": "C7",
+          "document": [
+            {
+              "node": "file",
+              "values": {
+                "@to": "C7"
+              },
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1,
+                    "@person": "P1"
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@n": 2
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 3,
+                    "@person": "P1"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": "P1"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "out_C9.xml",
+          "split": "C9",
+          "document": [
+            {
+              "node": "file",
+              "values": {
+                "@to": "C9"
+              },
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 2,
+                    "@person": "P2"
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@n": 1
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": "P2"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "split_by: a record whose split value is null is rejected",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7"
+          },
+          {
+            "id": 2,
+            "agency": null
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": "C7",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "bookings",
+          "record": {
+            "id": 2,
+            "agency": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a null value the target needs rejects its record; one it does not need is left out",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@born": {
+                "column": "born"
+              },
+              "@note": {
+                "column": "note"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "born",
+          "note"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": 1,
+            "born": "1970-01-01",
+            "note": null
+          },
+          {
+            "id": 2,
+            "born": null,
+            "note": "x"
+          }
+        ]
+      },
+      "required": [
+        "people/person/@born"
+      ],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "people",
+              "values": {},
+              "children": [
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 1,
+                    "@born": "1970-01-01"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": 2,
+            "born": null,
+            "note": "x"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a file name keeps only letters, digits, dot, dash and underscore",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "out_{split}_{run_date}.xml"
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": "Europe/Paris",
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "Jo Dé/../x"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": "out_Jo_D__.._x_2026-12-08.xml",
+          "split": "Jo Dé/../x",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "the nodes inside a repeated node read its record: values, references and keys",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "buyer": {
+                "@client": {
+                  "column": "client_id",
+                  "references": "client"
+                },
+                "@title": {
+                  "column": "title",
+                  "table": {
+                    "M": "MON"
+                  }
+                }
+              }
+            },
+            "client": {
+              "from": "clients",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "client_id",
+          "title"
+        ],
+        "clients": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "client_id": "C1",
+            "title": "M"
+          },
+          {
+            "id": 1,
+            "client_id": "C1",
+            "title": "M"
+          },
+          {
+            "id": 2,
+            "client_id": "C1",
+            "title": "X"
+          }
+        ],
+        "clients": [
+          {
+            "id": "C1"
+          },
+          {
+            "id": "C2"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "buyer",
+                      "values": {
+                        "@client": "C1",
+                        "@title": "MON"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "client",
+                  "values": {
+                    "@id": "C1"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "orders",
+          "record": {
+            "id": 2,
+            "client_id": "C1",
+            "title": "X"
+          }
+        }
+      ]
+    },
+    {
+      "name": "only_referenced before the node that references it, from under a repeated node",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "people": {
+              "person": {
+                "from": "people",
+                "key": [
+                  "id"
+                ],
+                "only_referenced": true,
+                "@id": {
+                  "column": "id"
+                }
+              }
+            },
+            "bookings": {
+              "booking": {
+                "from": "bookings",
+                "key": [
+                  "id"
+                ],
+                "@id": {
+                  "column": "id"
+                },
+                "role": {
+                  "from": "roles",
+                  "parent": {
+                    "booking": "booking_id"
+                  },
+                  "@person": {
+                    "column": "person_id",
+                    "references": "person"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id"
+        ],
+        "bookings": [
+          "id"
+        ],
+        "roles": [
+          "booking_id",
+          "person_id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": "P1"
+          },
+          {
+            "id": "P2"
+          }
+        ],
+        "bookings": [
+          {
+            "id": 1
+          }
+        ],
+        "roles": [
+          {
+            "booking_id": 1,
+            "person_id": "P2"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "people",
+                  "values": {},
+                  "children": [
+                    {
+                      "node": "person",
+                      "values": {
+                        "@id": "P2"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "bookings",
+                  "values": {},
+                  "children": [
+                    {
+                      "node": "booking",
+                      "values": {
+                        "@id": 1
+                      },
+                      "children": [
+                        {
+                          "node": "role",
+                          "values": {
+                            "@person": "P2"
+                          },
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    }
   ]
 }

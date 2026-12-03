@@ -40,6 +40,7 @@ from ._mapping import (
     Rejected,
 )
 from ._network import AllowedHosts
+from ._resolution import DocumentElement, DocumentFile, Rejection, Resolution, ResolutionError
 from ._schema import Problem, RecordSchema
 from ._smtp import SmtpClient
 from ._state import MAX_STATE_BYTES, State
@@ -53,6 +54,8 @@ __all__ = [
     "Action",
     "ActionError",
     "AllowedHosts",
+    "DocumentElement",
+    "DocumentFile",
     "DocumentMapping",
     "DocumentMappingError",
     "Egress",
@@ -76,6 +79,9 @@ __all__ = [
     "RecordSchema",
     "Rejected",
     "RejectedError",
+    "Rejection",
+    "Resolution",
+    "ResolutionError",
     "Response",
     "Scalar",
     "SchemaError",
