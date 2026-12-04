@@ -39,7 +39,7 @@ ignore = ["TRY003"]
 [tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"
-include = ["src", "tests"]
+include = ["src", "tests", "bench"]
 
 [tool.pytest.ini_options]
 addopts = "--cov=cronplane_actions --cov-branch --cov-report=term-missing"

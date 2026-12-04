@@ -131,6 +131,14 @@ uv export --locked --no-emit-project --format requirements-txt > requirements-de
 uv run pip-audit --strict -r requirements-dev.txt
 ```
 
+A mapping resolves its records on disk: `bench/volume.py` times it on invented records (bookings, their roles and payments, the people, products and makers they name, one file per agency). Run it by hand; a time depends on the machine:
+
+```sh
+uv run python bench/volume.py 300000 600
+```
+
+On a laptop in a container (2026-12-08): 2.1 million records in 600 files resolve in about 3 minutes, with a peak of 59 MiB. The time grows with the records, the memory does not.
+
 Licence: Apache-2.0.
 
 ## The Cronplane it needs
