@@ -1001,6 +1001,43 @@
       "variables": {},
       "timezone": null,
       "root": "file"
+    },
+    {
+      "name": "references by a path through a name written with =",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "=key": {
+            "=from": {
+              "from": "rows",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            },
+            "other": {
+              "from": "others",
+              "@to": {
+                "column": "to",
+                "references": "key/from"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ],
+        "others": [
+          "to"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "root": "key"
     }
   ],
   "refused": [
@@ -3752,6 +3789,129 @@
       ]
     },
     {
+      "name": "a parent written as text is not a parent",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": "order",
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "parent"
+        }
+      ]
+    },
+    {
+      "name": "split_by.from written as a list",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": [
+              "bookings"
+            ],
+            "column": "agency"
+          }
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "x"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.from",
+          "code": "unknown_stream"
+        }
+      ]
+    },
+    {
+      "name": "a parent of two entries",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id",
+                  "x": "y"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id",
+          "sku"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "parent"
+        }
+      ]
+    },
+    {
       "name": "split_by on a column that is not a name",
       "mapping": {
         "version": 1,
@@ -5002,6 +5162,74 @@
         "d": "0001-02-28"
       },
       "kept": "0001-01-28"
+    },
+    {
+      "name": "a template writes a list or an object as compact JSON, as it is",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "template": "{x}|{o}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "x",
+          "o"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "x": [
+          1,
+          2
+        ],
+        "o": {
+          "é": true
+        }
+      },
+      "kept": "[1,2]|{\"é\":true}"
+    },
+    {
+      "name": "add_months reaches the last month of year 9999",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "9999-11-15"
+      },
+      "kept": "9999-12-15"
     }
   ],
   "documents": [
@@ -6834,6 +7062,902 @@
         }
       ],
       "rejections": []
+    },
+    {
+      "name": "a record left out because of another left out later is found in a later pass",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@client": {
+                "column": "client",
+                "references": "client"
+              }
+            },
+            "client": {
+              "from": "clients",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@country": {
+                "column": "country",
+                "references": "country"
+              }
+            },
+            "country": {
+              "from": "countries",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "client"
+        ],
+        "clients": [
+          "id",
+          "country"
+        ],
+        "countries": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "client": "C1"
+          }
+        ],
+        "clients": [
+          {
+            "id": "C1",
+            "country": "XX"
+          }
+        ],
+        "countries": [
+          {
+            "id": "FR"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "country",
+                  "values": {
+                    "@id": "FR"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "orders",
+          "record": {
+            "id": 1,
+            "client": "C1"
+          }
+        },
+        {
+          "stream": "clients",
+          "record": {
+            "id": "C1",
+            "country": "XX"
+          }
+        }
+      ]
+    },
+    {
+      "name": "an only_referenced node under a repeated node writes the records under it that are referenced",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@pick": {
+                "column": "pick",
+                "references": "line"
+              },
+              "line": {
+                "from": "lines",
+                "key": [
+                  "id"
+                ],
+                "parent": {
+                  "order": "order"
+                },
+                "only_referenced": true,
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "pick"
+        ],
+        "lines": [
+          "id",
+          "order"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "pick": "L2"
+          }
+        ],
+        "lines": [
+          {
+            "id": "L1",
+            "order": 1
+          },
+          {
+            "id": "L2",
+            "order": 1
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1,
+                    "@pick": "L2"
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@id": "L2"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "a repeated node under a node that is not, under a repeated node, reads by the record above; a column named like the split one elsewhere splits nothing",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "items": {
+                "item": {
+                  "from": "items",
+                  "parent": {
+                    "order": "order"
+                  },
+                  "@sku": {
+                    "column": "sku"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "orders",
+            "column": "agency"
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "agency"
+        ],
+        "items": [
+          "order",
+          "sku",
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "agency": "C7"
+          },
+          {
+            "id": 2,
+            "agency": "C7"
+          }
+        ],
+        "items": [
+          {
+            "order": 1,
+            "sku": "A",
+            "agency": "Z"
+          },
+          {
+            "order": 2,
+            "sku": "B",
+            "agency": "Z"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": "C7",
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "items",
+                      "values": {},
+                      "children": [
+                        {
+                          "node": "item",
+                          "values": {
+                            "@sku": "A"
+                          },
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 2
+                  },
+                  "children": [
+                    {
+                      "node": "items",
+                      "values": {},
+                      "children": [
+                        {
+                          "node": "item",
+                          "values": {
+                            "@sku": "B"
+                          },
+                          "children": []
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "references to a repeated node that has a node that is not repeated",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "client": {
+              "from": "clients",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "address": {
+                "city": {
+                  "column": "city"
+                }
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@client": {
+                "column": "client",
+                "references": "client"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "clients": [
+          "id",
+          "city"
+        ],
+        "orders": [
+          "id",
+          "client"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "clients": [
+          {
+            "id": "C1",
+            "city": "Lyon"
+          }
+        ],
+        "orders": [
+          {
+            "id": 1,
+            "client": "C1"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "client",
+                  "values": {
+                    "@id": "C1"
+                  },
+                  "children": [
+                    {
+                      "node": "address",
+                      "values": {
+                        "city": "Lyon"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "order",
+                  "values": {
+                    "@client": "C1"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "records of one key that write the same values with a variable are one element",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "agency": {
+              "from": "bookings",
+              "key": [
+                "agency"
+              ],
+              "@id": {
+                "column": "agency"
+              },
+              "@from": {
+                "var": "sender"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency"
+        ]
+      },
+      "variables": {
+        "sender": "#ACME"
+      },
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7"
+          },
+          {
+            "id": 2,
+            "agency": "C7"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "agency",
+                  "values": {
+                    "@id": "C7",
+                    "@from": "#ACME"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "split_by: a record a written record references in another file stays in its own file",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@renews": {
+                "column": "renews",
+                "references": "booking"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency",
+          "renews"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "A",
+            "renews": 2
+          },
+          {
+            "id": 2,
+            "agency": "B",
+            "renews": null
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": "A",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1,
+                    "@renews": 2
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": null,
+          "split": "B",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 2
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "records of one key compare the values of the nodes inside them, variables included",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "card": {
+                "@name": {
+                  "column": "name"
+                },
+                "@by": {
+                  "var": "sender",
+                  "table": {
+                    "#ACME": "acme"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "name"
+        ]
+      },
+      "variables": {
+        "sender": "#ACME"
+      },
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": 1,
+            "name": "Ada"
+          },
+          {
+            "id": 1,
+            "name": "Bob"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "card",
+                      "values": {
+                        "@name": "Ada",
+                        "@by": "acme"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": 1,
+            "name": "Bob"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a node inside a repeated node rejects its record by a variable",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "card": {
+                "@name": {
+                  "column": "name"
+                },
+                "@by": {
+                  "var": "sender",
+                  "table": {
+                    "#ACME": "acme"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "name"
+        ]
+      },
+      "variables": {
+        "sender": "#OTHER"
+      },
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": 1,
+            "name": "Ada"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": []
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": 1,
+            "name": "Ada"
+          }
+        }
+      ]
+    },
+    {
+      "name": "a record that references an orphan is left out in a later pass",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "pick": {
+              "from": "picks",
+              "key": [
+                "id"
+              ],
+              "@line": {
+                "column": "line",
+                "references": "line"
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@state": {
+                "column": "state",
+                "table": {
+                  "A": "a"
+                }
+              },
+              "line": {
+                "from": "lines",
+                "key": [
+                  "id"
+                ],
+                "parent": {
+                  "order": "order"
+                },
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "picks": [
+          "id",
+          "line"
+        ],
+        "orders": [
+          "id",
+          "state"
+        ],
+        "lines": [
+          "id",
+          "order"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "picks": [
+          {
+            "id": 1,
+            "line": "L1"
+          }
+        ],
+        "orders": [
+          {
+            "id": 1,
+            "state": "Z"
+          }
+        ],
+        "lines": [
+          {
+            "id": "L1",
+            "order": 1
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": []
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "picks",
+          "record": {
+            "id": 1,
+            "line": "L1"
+          }
+        },
+        {
+          "stream": "orders",
+          "record": {
+            "id": 1,
+            "state": "Z"
+          }
+        },
+        {
+          "stream": "lines",
+          "record": {
+            "id": "L1",
+            "order": 1
+          }
+        }
+      ]
     }
   ]
 }

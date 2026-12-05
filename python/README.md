@@ -139,6 +139,13 @@ uv run python bench/volume.py 300000 600
 
 On a laptop in a container (2026-12-08): 2.1 million records in 600 files resolve in about 3 minutes, with a peak of 59 MiB. The time grows with the records, the memory does not.
 
+Mutation testing, once a feature is done (`mutants/` holds the copy it tests):
+
+```sh
+uv run --with mutmut mutmut run "cronplane_actions._mapping*" "cronplane_actions._resolution*"
+uv run --with mutmut mutmut results
+```
+
 Licence: Apache-2.0.
 
 ## The Cronplane it needs

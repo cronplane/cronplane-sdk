@@ -31,10 +31,22 @@ from cronplane_actions._mapping import (
     RESERVED_WORDS,
 )
 
+
+def _case_id(case: dict[str, JsonValue]) -> str:
+    """The name of a case as a test id: letters, digits and dashes only, so
+    that every tool passes it back to pytest as it is."""
+    return re.sub(r"[^a-z0-9]+", "-", str(case["name"]).lower()).strip("-")
+
+
+# Found by walking up: mutmut runs the tests from a copy of the package, `mutants/`.
 _CASES = cast(
     "dict[str, JsonValue]",
     json.loads(
-        (Path(__file__).parents[2] / "contract/mapping/cases.json").read_text(encoding="utf-8")
+        next(
+            folder / "contract/mapping/cases.json"
+            for folder in Path(__file__).parents
+            if (folder / "contract").is_dir()
+        ).read_text(encoding="utf-8")
     ),
 )
 _ACCEPTED = cast("list[dict[str, JsonValue]]", _CASES["accepted"])
@@ -75,12 +87,12 @@ def _parse(case: dict[str, JsonValue]) -> DocumentMapping:
     )
 
 
-@pytest.mark.parametrize("case", _ACCEPTED, ids=lambda c: str(c["name"]))
+@pytest.mark.parametrize("case", _ACCEPTED, ids=_case_id)
 def test_an_accepted_mapping_gives_its_root(case: dict[str, JsonValue]) -> None:
     assert [child.name for child in _parse(case).document.children] == [case["root"]]
 
 
-@pytest.mark.parametrize("case", _REFUSED, ids=lambda c: str(c["name"]))
+@pytest.mark.parametrize("case", _REFUSED, ids=_case_id)
 def test_a_refused_mapping_gives_every_problem(case: dict[str, JsonValue]) -> None:
     with pytest.raises(DocumentMappingError) as refused:
         _parse(case)
@@ -295,7 +307,7 @@ def _leaf(mapping: DocumentMapping, path: str) -> MappingLeaf:
     return node
 
 
-@pytest.mark.parametrize("case", _VALUES, ids=lambda c: str(c["name"]))
+@pytest.mark.parametrize("case", _VALUES, ids=_case_id)
 def test_a_leaf_gives_its_value_for_a_record(case: dict[str, JsonValue]) -> None:
     mapping = _parse(case)
     split = case["split"]
@@ -314,7 +326,7 @@ def test_a_leaf_gives_its_value_for_a_record(case: dict[str, JsonValue]) -> None
 
 def test_a_run_without_time_zone_is_refused() -> None:
     mapping = _checked({"note": {"text": {"value": "x"}}})
-    with pytest.raises(ValueError, match="time zone"):
+    with pytest.raises(ValueError, match=r"^started_at needs a time zone$"):
         mapping.run(started_at=datetime(2026, 12, 8, 3, 0), split=None)
 
 
@@ -330,7 +342,7 @@ def _element(element: DocumentElement) -> JsonValue:
     return {"node": element.node.name, "values": values, "children": children}
 
 
-@pytest.mark.parametrize("case", _DOCUMENTS, ids=lambda c: str(c["name"]))
+@pytest.mark.parametrize("case", _DOCUMENTS, ids=_case_id)
 def test_a_mapping_resolves_its_records_into_files(
     case: dict[str, JsonValue], tmp_path: Path
 ) -> None:
@@ -425,3 +437,176 @@ def test_a_file_name_that_names_a_folder_or_nothing_fails_the_resolution(
 
 def test_a_file_name_with_dots_that_names_a_file_is_kept(tmp_path: Path) -> None:
     assert _split_files(tmp_path, "{split}", ["...", "a.", ".a"]) == ["...", "a.", ".a"]
+
+
+def _left_out(
+    tmp_path: Path,
+    document: JsonValue,
+    streams: dict[str, list[dict[str, JsonValue]]],
+    *,
+    files: JsonValue = None,
+    required: frozenset[str] = frozenset(),
+) -> list[tuple[str, JsonValue, JsonValue, str]]:
+    """Each record left out: its stream, record, key and reason, sorted."""
+    value: dict[str, JsonValue] = {"version": 1, "document": document}
+    if files is not None:
+        value["files"] = files
+    mapping = DocumentMapping.parse(
+        value,
+        columns={stream: frozenset(records[0]) for stream, records in streams.items()},
+        variables={"kind": "B"},
+        timezone=None,
+    )
+    started = datetime.fromisoformat("2026-12-08T02:00:00Z")
+    with mapping.resolve(
+        workdir=tmp_path, started_at=started, required=lambda leaf: leaf.path in required
+    ) as found:
+        for stream, records in streams.items():
+            found.load(stream, records)
+        return sorted(
+            (
+                (r.stream, cast("JsonValue", r.record), cast("JsonValue", r.key), r.reason)
+                for r in found.rejections()
+            ),
+            key=json.dumps,
+        )
+
+
+def test_each_record_left_out_has_its_key_and_reason(tmp_path: Path) -> None:
+    left_out = _left_out(
+        tmp_path,
+        {
+            "book": {
+                "client": {"from": "clients", "key": ["id"], "@id": {"column": "id"}},
+                "order": {
+                    "from": "orders",
+                    "key": ["id"],
+                    "@client": {"column": "client", "references": "client"},
+                    "@day": {"column": "day", "add_months": 1},
+                    "@kind": {"column": "kind", "table": {"A": "a"}},
+                    "line": {"from": "lines", "parent": {"order": "order"}, "@n": {"value": 1}},
+                },
+            }
+        },
+        {
+            "clients": [{"id": "C1"}],
+            "orders": [
+                {"id": "o1", "client": "C9", "day": "2026-01-01", "kind": "A"},
+                {"id": "o2", "client": "C1", "day": "day", "kind": "A"},
+                {"id": "o3", "client": "C1", "day": "2026-01-01", "kind": "Z"},
+                {"id": "o4", "client": "C1", "day": "2026-01-01", "kind": "A"},
+                {"id": "o4", "client": "C1", "day": "2026-02-01", "kind": "A"},
+            ],
+            "lines": [{"order": "o3"}, {"order": "o5"}],
+        },
+    )
+    order = {"client": "C1", "day": "2026-01-01", "kind": "A"}
+    assert left_out == sorted(
+        [
+            (
+                "orders",
+                {"id": "o1", **order, "client": "C9"},
+                {"id": "o1"},
+                "book/order/@client: 'C9' is not a key of book/client",
+            ),
+            (
+                "orders",
+                {"id": "o2", **order, "day": "day"},
+                {"id": "o2"},
+                "book/order/@day: 'day' is not a date YYYY-MM-DD",
+            ),
+            (
+                "orders",
+                {"id": "o3", **order, "kind": "Z"},
+                {"id": "o3"},
+                "book/order/@kind: 'Z' is not in the table",
+            ),
+            (
+                "orders",
+                {"id": "o4", **order, "day": "2026-02-01"},
+                {"id": "o4"},
+                "book/order: its key is the key of another record, other values",
+            ),
+            ("lines", {"order": "o3"}, None, "book/order/line: its parent is rejected"),
+            ("lines", {"order": "o5"}, None, "book/order/line: its parent is not found"),
+        ],
+        key=json.dumps,
+    )
+
+
+def test_the_reasons_of_a_split_value_and_of_a_value_the_target_needs(tmp_path: Path) -> None:
+    left_out = _left_out(
+        tmp_path,
+        {
+            "file": {
+                "booking": {"from": "bookings", "key": ["id"], "box": {"@to": {"column": "to"}}}
+            }
+        },
+        {
+            "bookings": [
+                {"id": 1, "agency": None, "to": "x"},
+                {"id": 2, "agency": "C7", "to": None},
+            ]
+        },
+        files={"split_by": {"from": "bookings", "column": "agency"}},
+        required=frozenset({"file/booking/box/@to"}),
+    )
+    assert [(record, reason) for _, record, _, reason in left_out] == [
+        ({"id": 1, "agency": None, "to": "x"}, "file/booking: its split value agency is null"),
+        (
+            {"id": 2, "agency": "C7", "to": None},
+            "file/booking/box/@to: it is null, and the target needs it",
+        ),
+    ]
+
+
+def test_a_leaf_reads_the_variables_of_the_flow_while_records_are_sorted(tmp_path: Path) -> None:
+    left_out = _left_out(
+        tmp_path,
+        {
+            "book": {
+                "order": {
+                    "from": "orders",
+                    "key": ["id"],
+                    "@kind": {"var": "kind", "table": {"A": "a"}},
+                }
+            }
+        },
+        {"orders": [{"id": 1}]},
+    )
+    assert [reason for *_, reason in left_out] == ["book/order/@kind: 'B' is not in the table"]
+
+
+def test_the_database_lives_in_the_workdir_while_the_resolution_is_open(tmp_path: Path) -> None:
+    mapping = _checked({"note": {"text": {"value": "x"}}})
+    started = datetime.fromisoformat("2026-12-08T02:00:00Z")
+    with mapping.resolve(workdir=tmp_path, started_at=started, required=lambda _: False):
+        [database] = tmp_path.iterdir()
+        assert database.name.startswith("mapping-")
+        assert database.suffix == ".sqlite"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_refused_mapping_says_every_problem_in_its_message() -> None:
+    with pytest.raises(DocumentMappingError) as refused:
+        DocumentMapping.parse({"title": "x"}, columns={}, variables={}, timezone=None)
+    assert str(refused.value) == "title: unknown_key; version: version; document: missing_key"
+    with pytest.raises(DocumentMappingError) as refused:
+        DocumentMapping.parse([1], columns={}, variables={}, timezone=None)
+    assert str(refused.value) == "/: version"
+
+
+def test_escaped_names_and_the_document_node() -> None:
+    mapping = _checked(
+        {"=key": {"=from": {"from": "rows", "key": ["id"], "=value": {"column": "id"}}}},
+        rows=["id"],
+    )
+    assert (mapping.document.name, mapping.document.path) == ("", "")
+    [top] = mapping.document.children
+    assert isinstance(top, MappingNode)
+    [row] = top.children
+    assert isinstance(row, MappingNode)
+    [leaf] = row.children
+    assert (top.name, top.path, row.name, row.path) == ("key", "key", "from", "key/from")
+    assert isinstance(leaf, MappingLeaf)
+    assert (leaf.name, leaf.path) == ("value", "key/from/value")
