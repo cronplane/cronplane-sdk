@@ -134,6 +134,14 @@ bun audit       # the advisories of the development tools too: read them, they f
 - TypeScript stays on 6.x: typescript-eslint does not support TypeScript 7 yet.
 - `overrides` pins `minimatch` to 11, which fixes GHSA-g3hv-75wg-m249: ESLint's chain asks for 10.x, vulnerable.
 
+A mapping resolves its records on disk, in `bun:sqlite`: `bench/volume.ts` times it on invented records (bookings, their roles and payments, the people, products and makers they name, one file per agency). Run it by hand; a time depends on the machine:
+
+```sh
+bun bench/volume.ts 300000 600
+```
+
+On a laptop in a container (2026-12-08): 2.1 million records in 600 files resolve in about 2.5 minutes, with a peak of 104 MiB. The time grows with the records; the memory grows little, as the garbage collector of Bun gives it back.
+
 Licence: Apache-2.0.
 
 ## The Cronplane it needs
