@@ -28,7 +28,29 @@ export {
 } from "./errors.ts";
 export { type Address, Egress, HttpClient, type HttpOptions, type Resolve, Response } from "./http.ts";
 export type { JsonValue } from "./json.ts";
+export { DocumentMapping, type MappingContext } from "./mapping.ts";
+export {
+  type Constant,
+  DocumentMappingError,
+  Kept,
+  type LeafValue,
+  type MappingCode,
+  MappingLeaf,
+  MappingNode,
+  MappingProblem,
+  MappingRun,
+  Rejected,
+  type RunTime,
+} from "./mapping-tree.ts";
 export { AllowedHosts } from "./network.ts";
+export {
+  type DocumentElement,
+  type DocumentFile,
+  type Rejection,
+  Resolution,
+  ResolutionError,
+  type ResolveOptions,
+} from "./resolution.ts";
 export { Problem, RecordSchema } from "./schema.ts";
 export { type Message, SmtpClient, type SmtpOptions } from "./smtp.ts";
 export { MAX_STATE_BYTES, State } from "./state.ts";
