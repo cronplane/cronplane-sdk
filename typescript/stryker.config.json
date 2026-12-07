@@ -1,0 +1,14 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "command",
+  "commandRunner": { "command": "bun test test/mapping.test.ts" },
+  "mutate": [
+    "src/mapping-check.ts",
+    "src/mapping-tree.ts",
+    "src/mapping.ts",
+    "src/resolution.ts"
+  ],
+  "reporters": ["clear-text", "json"],
+  "concurrency": 8,
+  "tempDirName": ".stryker-tmp"
+}

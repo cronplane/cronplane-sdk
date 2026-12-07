@@ -142,6 +142,12 @@ bun bench/volume.ts 300000 600
 
 On a laptop in a container (2026-12-08): 2.1 million records in 600 files resolve in about 2.5 minutes, with a peak of 104 MiB. The time grows with the records; the memory grows little, as the garbage collector of Bun gives it back.
 
+Mutation testing, once a feature is done (`stryker.config.json` names the files it mutates; `.stryker-tmp/` holds the copy it tests, `reports/mutation/` the result):
+
+```sh
+bunx stryker run
+```
+
 Licence: Apache-2.0.
 
 ## The Cronplane it needs

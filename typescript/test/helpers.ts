@@ -4,17 +4,25 @@
  */
 
 import { expect } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server as NodeServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 
 import { Action, type Address, type JsonValue, type Resolve } from "../src/index.ts";
 import { isObject, parse } from "../src/json.ts";
 
-/** The folder `contract/` of the repository. */
-export const CONTRACT = join(import.meta.dir, "..", "..", "contract");
+/** The folder `contract/` of the repository, found from any copy of the tests. */
+export const CONTRACT = findContract(import.meta.dir);
+
+// A mutation run copies the package into a sandbox deeper in the tree.
+function findContract(from: string): string {
+  const candidate = join(from, "contract");
+  const parent = dirname(from);
+  if (existsSync(candidate) || parent === from) return candidate;
+  return findContract(parent);
+}
 
 /** A value of the contract's cases, read as the type a test expects of it. */
 export class Case {
