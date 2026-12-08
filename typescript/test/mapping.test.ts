@@ -157,6 +157,10 @@ describe("a refused mapping", () => {
     ).toThrow("title: unknown_key; version: version; document: missing_key");
     expect(() => DocumentMapping.parse([1], { columns: {}, variables: {}, timezone: null })).toThrow("/: version");
   });
+
+  test("is a DocumentMappingError by its name too", () => {
+    expect(new DocumentMappingError([]).name).toBe("DocumentMappingError");
+  });
 });
 
 /** The leaf at `path`: the names from the root down, `/` between them, `@` before an attribute. */
@@ -209,6 +213,9 @@ describe("the value of a leaf for a record", () => {
       new Rejected("'day' is not a date YYYY-MM-DD"),
     );
     expect(leafAt(mapping, "rows/row/@b").value({ t: "it's" }, run)).toEqual(new Rejected(`"it's" is not in the table`));
+    expect(leafAt(mapping, "rows/row/@b").value({ t: `it's "a\\b"` }, run)).toEqual(
+      new Rejected(`'it\\'s "a\\\\b"' is not in the table`),
+    );
   });
 });
 
@@ -276,6 +283,11 @@ describe("the checked tree", () => {
     expect([top?.name, top?.path, row?.name, row?.path]).toEqual(["key", "key", "from", "key/from"]);
     const leaf = leafAt(mapping, "key/from/value");
     expect([leaf.name, leaf.path]).toEqual(["value", "key/from/value"]);
+  });
+
+  test("an @ inside a name is part of it", () => {
+    const mapping = checked({ rows: { row: { from: "rows", "a@b": { column: "id" } } } }, { rows: ["id"] });
+    expect(leafAt(mapping, "rows/row/a@b").name).toBe("a@b");
   });
 });
 
@@ -417,6 +429,65 @@ describe("a record left out", () => {
     ]);
   });
 
+  test("for a value before its split value", () => {
+    const found = leftOut(
+      { file: { booking: { from: "bookings", key: ["id"], box: { "@to": { column: "to" } } } } },
+      { bookings: [{ id: 1, agency: null, to: null }] },
+      { files: { split_by: { from: "bookings", column: "agency" } }, required: ["file/booking/box/@to"] },
+    );
+    expect(found.map(([, , , reason]) => reason)).toEqual(["file/booking/box/@to: it is null, and the target needs it"]);
+  });
+
+  test("for a null key, or a number no record has as key", () => {
+    const found = leftOut(
+      {
+        book: {
+          client: { from: "clients", key: ["id"], "@id": { column: "id" } },
+          order: { from: "orders", key: ["id"], "@client": { column: "client", references: "client" } },
+        },
+      },
+      { clients: [{ id: 1 }], orders: [{ id: null, client: 1 }, { id: "o2", client: 0 }] },
+    );
+    expect(found.map(([, , , reason]) => reason)).toEqual([
+      "book/order/@client: 0 is not a key of book/client",
+      "book/order: its key is null",
+    ]);
+  });
+
+  test("for a leaf after a node that is not repeated", () => {
+    const found = leftOut(
+      { book: { order: { from: "orders", key: ["id"], box: { "@x": { value: "1" } }, "@kind": { column: "kind", table: { A: "a" } } } } },
+      { orders: [{ id: 1, kind: "Z" }] },
+    );
+    expect(found.map(([, , , reason]) => reason)).toEqual(["book/order/@kind: 'Z' is not in the table"]);
+  });
+
+  test("never for the leaves of a repeated node under it", () => {
+    const found = leftOut(
+      {
+        book: {
+          client: { from: "clients", key: ["id"], "@id": { column: "id" } },
+          order: {
+            from: "orders",
+            key: ["id"],
+            line: {
+              from: "lines",
+              parent: { order: "order" },
+              "@day": { column: "day", add_months: 1 },
+              "@client": { column: "client", references: "client" },
+            },
+          },
+        },
+      },
+      {
+        clients: [{ id: "C1" }],
+        orders: [{ id: "o1", day: "day", client: "C9" }],
+        lines: [{ order: "o9", day: "2026-01-01", client: "C1" }],
+      },
+    );
+    expect(found.map(([, , , reason]) => reason)).toEqual(["book/order/line: its parent is not found"]);
+  });
+
   test("by a variable of the flow read while records are sorted", () => {
     const found = leftOut(
       { book: { order: { from: "orders", key: ["id"], "@kind": { var: "kind", table: { A: "a" } } } } },
@@ -463,11 +534,36 @@ describe("a resolution", () => {
 
   test("fails on two files of the same name", () => {
     expect(() => names("out_{split}.xml", ["a/b", "a b"])).toThrow(new ResolutionError("two files are named 'out_a_b.xml'"));
+    expect(new ResolutionError("x").name).toBe("ResolutionError");
   });
 
   test("keeps a file name of 255 bytes, and fails on one more", () => {
     expect(names("{split}", ["a".repeat(255)])).toEqual(["a".repeat(255)]);
-    expect(() => names("{split}", ["a".repeat(256)])).toThrow(ResolutionError);
+    expect(() => names("{split}", ["a".repeat(256)])).toThrow(
+      new ResolutionError(`file name '${"a".repeat(256)}' is longer than 255 bytes`),
+    );
+  });
+
+  test("reads no record once it is closed", () => {
+    const found = mapping("out.xml").resolve({ workdir: directory(), startedAt: new Date(), required: () => false });
+    found.close();
+    expect(() => {
+      found.load("bookings", []);
+    }).toThrow(new RangeError("Cannot use a closed database"));
+  });
+
+  test("gives an element one group per node under it, and a leaf at the top no element", () => {
+    const resolution = DocumentMapping.parse(
+      { version: 1, document: { "@top": { value: "0" }, file: { "@v": { value: "1" }, box: { "@w": { value: "2" } } } } },
+      { columns: {}, variables: {}, timezone: null },
+    ).resolve({ workdir: directory(), startedAt: new Date(), required: () => false });
+    try {
+      const [file] = [...resolution.files()];
+      const elements = [...(file?.document ?? [])];
+      expect(elements.map((element) => [element.node.name, element.children.length])).toEqual([["file", 1]]);
+    } finally {
+      resolution.close();
+    }
   });
 
   test.each(["..", ".", ""])("fails on a file name that names a folder or nothing: '%s'", (split) => {

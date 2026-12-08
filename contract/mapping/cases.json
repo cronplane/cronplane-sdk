@@ -3912,6 +3912,372 @@
       ]
     },
     {
+      "name": "a table with a list among its values",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "t",
+                "table": {
+                  "A": "a",
+                  "B": [
+                    "b"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "t"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.rows.row.@a.table",
+          "code": "table"
+        }
+      ]
+    },
+    {
+      "name": "parent with an object among its values is a child named parent",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": "order_id",
+                  "x": {
+                    "value": "1"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ],
+        "lines": [
+          "order_id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "reserved"
+        }
+      ]
+    },
+    {
+      "name": "two problems of one leaf",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "text": {
+              "column": "a",
+              "value": "x"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.note.text",
+          "code": "source"
+        },
+        {
+          "at": "document.note.text",
+          "code": "no_row"
+        }
+      ]
+    },
+    {
+      "name": "document: null",
+      "mapping": {
+        "version": 1,
+        "document": null
+      },
+      "columns": {},
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document",
+          "code": "missing_key"
+        }
+      ]
+    },
+    {
+      "name": "only_referenced without key, referenced by no leaf",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "person": {
+              "from": "people",
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.book.person",
+          "code": "key"
+        },
+        {
+          "at": "document.book.person.only_referenced",
+          "code": "only_referenced"
+        }
+      ]
+    },
+    {
+      "name": "a column name longer than the limit is a column the stream lacks",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.rows.row.@a",
+          "code": "unknown_column"
+        }
+      ]
+    },
+    {
+      "name": "a node of a stream the step does not read: its key, parent and columns are not checked",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "line": {
+                "from": "nope",
+                "key": [
+                  "id"
+                ],
+                "parent": {
+                  "order": "order_id"
+                },
+                "@sku": {
+                  "column": "sku"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.from",
+          "code": "unknown_stream"
+        }
+      ]
+    },
+    {
+      "name": "parent with one column the stream lacks",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id",
+                "day"
+              ],
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "order": [
+                    "order_id",
+                    "nope"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "day"
+        ],
+        "lines": [
+          "order_id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.line.parent",
+          "code": "unknown_column"
+        }
+      ]
+    },
+    {
+      "name": "key with one column the stream lacks",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id",
+                "nope"
+              ],
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "document.orders.order.key",
+          "code": "key"
+        }
+      ]
+    },
+    {
+      "name": "split_by.from: null",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": null,
+            "column": "agency"
+          }
+        },
+        "document": {
+          "note": {
+            "text": {
+              "value": "x"
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.from",
+          "code": "missing_key"
+        }
+      ]
+    },
+    {
+      "name": "split_by.column: null",
+      "mapping": {
+        "version": 1,
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": null
+          }
+        },
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "@a": {
+                "column": "agency"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "bookings": [
+          "agency"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "problems": [
+        {
+          "at": "files.split_by.column",
+          "code": "missing_key"
+        }
+      ]
+    },
+    {
       "name": "split_by on a column that is not a name",
       "mapping": {
         "version": 1,
@@ -5230,6 +5596,469 @@
         "d": "9999-11-15"
       },
       "kept": "9999-12-15"
+    },
+    {
+      "name": "add_months rejects \"2026-13-15\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-13-15"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"2026-00-15\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-00-15"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"2026-01-00\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-01-00"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"2026-06-31\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-06-31"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"2027-02-29\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2027-02-29"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"1900-02-29\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "1900-02-29"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"0000-01-15\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "0000-01-15"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"x2026-01-15\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "x2026-01-15"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months rejects \"2026-01-15x\", which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-01-15x"
+      },
+      "rejected": true
+    },
+    {
+      "name": "add_months 12 from 2024-02-29",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 12
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2024-02-29"
+      },
+      "kept": "2025-02-28"
+    },
+    {
+      "name": "add_months 12 from 2000-02-29",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 12
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2000-02-29"
+      },
+      "kept": "2001-02-28"
+    },
+    {
+      "name": "add_months 1 from 2026-05-31",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 1
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "2026-05-31"
+      },
+      "kept": "2026-06-30"
+    },
+    {
+      "name": "a template writes a whole number of 22 digits with every digit",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "template": "{n}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "n"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "n": 1000000000000000000000
+      },
+      "kept": "1000000000000000000000"
+    },
+    {
+      "name": "run_started_at in UTC, with its offset",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "var": "run_started_at"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": "UTC",
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "id": 1
+      },
+      "kept": "2026-12-08T02:00:00+00:00"
+    },
+    {
+      "name": "add_months rejects \"0000-01-15\" moved by 12, which is no date",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "rows": {
+            "row": {
+              "from": "rows",
+              "@a": {
+                "column": "d",
+                "add_months": 12
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "rows": [
+          "d"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "split": null,
+      "leaf": "rows/row/@a",
+      "record": {
+        "d": "0000-01-15"
+      },
+      "rejected": true
     }
   ],
   "documents": [
@@ -7955,6 +8784,438 @@
           "record": {
             "id": "L1",
             "order": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "split_by: what a record writes under a record of another file references nothing in this one",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "line": {
+                "from": "lines",
+                "parent": {
+                  "booking": "booking_id"
+                },
+                "@product": {
+                  "column": "product_id",
+                  "references": "product"
+                }
+              }
+            },
+            "product": {
+              "from": "products",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "{split}.xml"
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency"
+        ],
+        "lines": [
+          "booking_id",
+          "product_id"
+        ],
+        "products": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7"
+          },
+          {
+            "id": 2,
+            "agency": "C9"
+          }
+        ],
+        "lines": [
+          {
+            "booking_id": 1,
+            "product_id": "A"
+          },
+          {
+            "booking_id": 2,
+            "product_id": "B"
+          }
+        ],
+        "products": [
+          {
+            "id": "A"
+          },
+          {
+            "id": "B"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": "C7.xml",
+          "split": "C7",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@product": "A"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "product",
+                  "values": {
+                    "@id": "A"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "C9.xml",
+          "split": "C9",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 2
+                  },
+                  "children": [
+                    {
+                      "node": "line",
+                      "values": {
+                        "@product": "B"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "product",
+                  "values": {
+                    "@id": "B"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "split_by: a record under a record of another file is not written, nor what it references",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@party": {
+                "column": "party_id",
+                "references": "party"
+              },
+              "party": {
+                "from": "parties",
+                "key": [
+                  "id"
+                ],
+                "parent": {
+                  "booking": "booking_id"
+                },
+                "only_referenced": true,
+                "@id": {
+                  "column": "id"
+                },
+                "@person": {
+                  "column": "person_id",
+                  "references": "person"
+                }
+              }
+            },
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "{split}.xml"
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency",
+          "party_id"
+        ],
+        "parties": [
+          "id",
+          "booking_id",
+          "person_id"
+        ],
+        "people": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7",
+            "party_id": "Q2"
+          },
+          {
+            "id": 2,
+            "agency": "C9",
+            "party_id": "Q2"
+          }
+        ],
+        "parties": [
+          {
+            "id": "Q2",
+            "booking_id": 2,
+            "person_id": "P2"
+          }
+        ],
+        "people": [
+          {
+            "id": "P2"
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": "C7.xml",
+          "split": "C7",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1,
+                    "@party": "Q2"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "C9.xml",
+          "split": "C9",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 2,
+                    "@party": "Q2"
+                  },
+                  "children": [
+                    {
+                      "node": "party",
+                      "values": {
+                        "@id": "Q2",
+                        "@person": "P2"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": "P2"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": []
+    },
+    {
+      "name": "split_by: a record of the split stream under another one needs no split value of its own",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "file": {
+            "booking": {
+              "from": "bookings",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "again": {
+                "from": "bookings",
+                "parent": {
+                  "booking": "of"
+                },
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        },
+        "files": {
+          "split_by": {
+            "from": "bookings",
+            "column": "agency"
+          },
+          "name": "{split}.xml"
+        }
+      },
+      "columns": {
+        "bookings": [
+          "id",
+          "agency",
+          "of"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "bookings": [
+          {
+            "id": 1,
+            "agency": "C7",
+            "of": null
+          },
+          {
+            "id": 2,
+            "agency": null,
+            "of": 1
+          }
+        ]
+      },
+      "required": [],
+      "files": [
+        {
+          "name": "C7.xml",
+          "split": "C7",
+          "document": [
+            {
+              "node": "file",
+              "values": {},
+              "children": [
+                {
+                  "node": "booking",
+                  "values": {
+                    "@id": 1
+                  },
+                  "children": [
+                    {
+                      "node": "again",
+                      "values": {
+                        "@id": 2
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "bookings",
+          "record": {
+            "id": 1,
+            "agency": "C7",
+            "of": null
+          }
+        },
+        {
+          "stream": "bookings",
+          "record": {
+            "id": 2,
+            "agency": null,
+            "of": 1
           }
         }
       ]
