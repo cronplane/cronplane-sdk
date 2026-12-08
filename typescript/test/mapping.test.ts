@@ -184,6 +184,14 @@ function leafAt(mapping: DocumentMapping, path: string): MappingLeaf {
   return node;
 }
 
+describe("the values a leaf writes without a record", () => {
+  test.each(CASES.get("constants").list().map((item) => item.named()))("%s", (_, item) => {
+    const leaf = leafAt(parse(item), item.get("leaf").text());
+    expect<readonly JsonValue[]>(leaf.constants).toEqual(item.get("constants").list().map((value) => value.value));
+    expect<JsonValue>(leaf.readsRecord).toBe(item.get("reads_record").value);
+  });
+});
+
 describe("the value of a leaf for a record", () => {
   test.each(CASES.get("values").list().map((item) => item.named()))("%s", (_, item) => {
     const mapping = parse(item);

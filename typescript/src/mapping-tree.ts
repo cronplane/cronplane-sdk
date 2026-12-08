@@ -120,6 +120,10 @@ export interface Rule {
   readonly template: readonly Part[] | null;
 }
 
+function given(value: Constant | null): Constant[] {
+  return value === null ? [] : [value];
+}
+
 /** A leaf of a checked mapping: one value of the document. */
 export class MappingLeaf {
   constructor(
@@ -133,6 +137,28 @@ export class MappingLeaf {
     readonly references: string | null,
     private readonly rule: Rule,
   ) {}
+
+  /**
+   * The values it writes that the mapping holds, whatever the record: those of
+   * its `table` and `unmatched`, or else its constant; then its `default`.
+   */
+  get constants(): readonly Constant[] {
+    const rule = this.rule;
+    const found =
+      rule.table !== null
+        ? [...rule.table.values(), ...given(rule.unmatched)]
+        : given(rule.addMonths === null ? rule.constant : null);
+    return [...found, ...given(rule.fallback)];
+  }
+
+  /**
+   * Whether it may write a value outside `constants`: one of a column, a
+   * template or a variable, or a constant moved by `add_months`.
+   */
+  get readsRecord(): boolean {
+    const rule = this.rule;
+    return rule.table === null && (rule.constant === null || rule.addMonths !== null);
+  }
 
   /**
    * The value of this leaf for `record`, a record of the nearest repeated node

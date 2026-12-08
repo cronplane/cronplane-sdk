@@ -9220,5 +9220,218 @@
         }
       ]
     }
+  ],
+  "constants": [
+    {
+      "name": "a constant is the only value its leaf writes",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "@lang": {
+              "value": "fr"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": {},
+      "timezone": null,
+      "leaf": "note/@lang",
+      "constants": [
+        "fr"
+      ],
+      "reads_record": false
+    },
+    {
+      "name": "a column reads its record and writes no constant",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "column": "id"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "leaf": "orders/order/@id",
+      "constants": [],
+      "reads_record": true
+    },
+    {
+      "name": "a template reads its record",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@id": {
+                "template": "o-{id}"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "leaf": "orders/order/@id",
+      "constants": [],
+      "reads_record": true
+    },
+    {
+      "name": "a variable gives a value the mapping does not hold",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "@by": {
+              "var": "author"
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": {
+        "author": "ana"
+      },
+      "timezone": null,
+      "leaf": "note/@by",
+      "constants": [],
+      "reads_record": true
+    },
+    {
+      "name": "a default is written when the column is null",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "orders": {
+            "order": {
+              "from": "orders",
+              "@state": {
+                "column": "state",
+                "default": "open"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "state"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "leaf": "orders/order/@state",
+      "constants": [
+        "open"
+      ],
+      "reads_record": true
+    },
+    {
+      "name": "a table limits a column to its values",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MR",
+                  "MME": "MRS"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "title"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "leaf": "people/person/@title",
+      "constants": [
+        "MR",
+        "MRS"
+      ],
+      "reads_record": false
+    },
+    {
+      "name": "a table writes its values, then the value of unmatched, then the default",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "@title": {
+                "column": "title",
+                "table": {
+                  "M": "MR"
+                },
+                "unmatched": "OTHER",
+                "default": "NONE"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "title"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "leaf": "people/person/@title",
+      "constants": [
+        "MR",
+        "OTHER",
+        "NONE"
+      ],
+      "reads_record": false
+    },
+    {
+      "name": "a constant moved by add_months is not the value written",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "note": {
+            "@until": {
+              "value": "2026-01-31",
+              "add_months": 1
+            }
+          }
+        }
+      },
+      "columns": {},
+      "variables": {},
+      "timezone": null,
+      "leaf": "note/@until",
+      "constants": [],
+      "reads_record": true
+    }
   ]
 }

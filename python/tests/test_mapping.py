@@ -53,6 +53,7 @@ _ACCEPTED = cast("list[dict[str, JsonValue]]", _CASES["accepted"])
 _REFUSED = cast("list[dict[str, JsonValue]]", _CASES["refused"])
 _RESERVED = cast("list[str]", _CASES["reserved"])
 _VALUES = cast("list[dict[str, JsonValue]]", _CASES["values"])
+_CONSTANTS = cast("list[dict[str, JsonValue]]", _CASES["constants"])
 _DOCUMENTS = cast("list[dict[str, JsonValue]]", _CASES["documents"])
 _LIMITS = cast("dict[str, int]", _CASES["limits"])
 
@@ -322,6 +323,12 @@ def test_a_leaf_gives_its_value_for_a_record(case: dict[str, JsonValue]) -> None
         assert value == Kept(case["kept"])
     else:
         assert isinstance(value, Rejected)
+
+
+@pytest.mark.parametrize("case", _CONSTANTS, ids=_case_id)
+def test_a_leaf_tells_the_values_it_writes_without_a_record(case: dict[str, JsonValue]) -> None:
+    leaf = _leaf(_parse(case), str(case["leaf"]))
+    assert (list(leaf.constants), leaf.reads_record) == (case["constants"], case["reads_record"])
 
 
 def test_a_run_without_time_zone_is_refused() -> None:

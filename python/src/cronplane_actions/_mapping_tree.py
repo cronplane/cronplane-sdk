@@ -194,6 +194,10 @@ class Rule:
     template: tuple[Part, ...] | None = None
 
 
+def _given(value: Constant | None) -> tuple[Constant, ...]:
+    return () if value is None else (value,)
+
+
 @dataclass(frozen=True)
 class MappingLeaf:
     """A leaf of a checked mapping: one value of the document."""
@@ -209,6 +213,25 @@ class MappingLeaf:
     #: The path of the repeated node its value is a key of (`references`).
     references: str | None = None
     _rule: Rule = field(default=Rule(), repr=False)
+
+    @property
+    def constants(self) -> tuple[Constant, ...]:
+        """The values it writes that the mapping holds, whatever the record:
+        those of its `table` and `unmatched`, or else its constant; then its
+        `default`."""
+        rule = self._rule
+        if rule.table is not None:
+            found = (*rule.table.values(), *_given(rule.unmatched))
+        else:
+            found = _given(rule.constant if rule.add_months is None else None)
+        return (*found, *_given(rule.default))
+
+    @property
+    def reads_record(self) -> bool:
+        """Whether it may write a value outside `constants`: one of a column,
+        a template or a variable, or a constant moved by `add_months`."""
+        rule = self._rule
+        return rule.table is None and (rule.constant is None or rule.add_months is not None)
 
     def value(self, record: Mapping[str, JsonValue], run: MappingRun) -> LeafValue:
         """The value of this leaf for `record`, a record of the nearest repeated
