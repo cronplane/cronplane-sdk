@@ -27,8 +27,8 @@ from ._errors import (
 )
 from ._http import Egress, HttpClient, Response, is_public
 from ._json import JsonValue
-from ._mapping import (
-    DocumentMapping,
+from ._mapping import DocumentMapping
+from ._mapping_tree import (
     DocumentMappingError,
     Kept,
     LeafValue,

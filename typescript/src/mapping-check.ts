@@ -39,7 +39,7 @@ const MODIFIERS: ReadonlySet<string> = new Set(["table", "default", "unmatched",
 /** The words of the format, refused as names of children: `=` escapes them. */
 export const RESERVED_WORDS: ReadonlySet<string> = new Set([...CONTROLS, ...SOURCES, ...MODIFIERS]);
 /** The words whose value is an object of their own: an object of objects is a child. */
-const OBJECTS: ReadonlySet<string> = new Set(["parent", "table"]);
+const OBJECTS: ReadonlySet<string> = new Set(["parent"]);
 /** The keys of a leaf whose text `MAX_TEXT_BYTES` bounds. */
 const TEXTS: ReadonlySet<string> = new Set(["template", "value"]);
 /** The variables of the time the run started, in the time zone the step gives. */

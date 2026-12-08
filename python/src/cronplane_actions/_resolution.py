@@ -18,10 +18,19 @@ from typing import TYPE_CHECKING, Final, Self
 
 from ._errors import ActionError
 from ._json import JsonValue
-from ._mapping import Kept, LeafValue, MappingLeaf, MappingNode, Rejected, as_text, fill_variables
+from ._mapping_tree import (
+    Kept,
+    LeafValue,
+    MappingLeaf,
+    MappingNode,
+    Rejected,
+    as_text,
+    fill_variables,
+)
 
 if TYPE_CHECKING:
-    from ._mapping import DocumentMapping, MappingRun
+    from ._mapping import DocumentMapping
+    from ._mapping_tree import MappingRun
 
 
 #: What a file name may not hold: anything but `[A-Za-z0-9._-]`.

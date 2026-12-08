@@ -23,7 +23,7 @@ from cronplane_actions import (
     ResolutionError,
 )
 from cronplane_actions._json import JsonValue
-from cronplane_actions._mapping import (
+from cronplane_actions._mapping_check import (
     MAX_DEPTH,
     MAX_NODES,
     MAX_TABLE,
