@@ -52,6 +52,11 @@ class HttpError(ActionError):
     """An HTTP request failed: invalid URL, connection, TLS, redirect or response too large."""
 
 
+class HttpConnectionError(HttpError):
+    """The connection failed or broke: refused, lost, cut, no answer in time, or a name that
+    does not resolve. The only HTTP failure an action can try again."""
+
+
 class SchemaError(ActionError):
     """The schema of a stream's records is not one the libraries for actions read."""
 

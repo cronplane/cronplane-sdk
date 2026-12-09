@@ -89,6 +89,7 @@ On a worker started with `--egress public` (a machine that runs the steps of sev
 - TLS is verified against the name in the URL. `ca_file` trusts the CA of a server instead of the system's. There is no option to skip verification.
 - Each request has a timeout (30 s), a response limit (10 MiB) and at most 5 redirects. No proxy is used. Credentials in the URL are refused: pass them in a header.
 - A failure is an `HttpError` that shows the origin of the URL only (`https://api.example.com`), never its path nor its query: they can carry a secret, such as the token of a webhook.
+- A connection that fails or breaks is an `HttpConnectionError`, a kind of `HttpError`: refused, lost, cut in the middle of the response, no answer in time (TLS handshake included), or a name that does not resolve. It is the only failure an action can try again. A refused certificate or TLS protocol, a refused address, a redirect or a response over the limit is never one. A server that closes the connection cleanly during the TLS handshake gives an `HttpError` too: the client cannot tell it from a server that refuses the handshake.
 
 The guard is a defence in depth with a clear message. The network rules of the worker are what forbids those addresses.
 

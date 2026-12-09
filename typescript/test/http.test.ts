@@ -3,8 +3,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createServer as createTcpServer, type Server as NetServer, type Socket } from "node:net";
 
-import { ActionError, AllowedHosts, Egress, EgressError, HttpClient, HttpError, isPublic, Response } from "../src/index.ts";
-import { followRedirect, lookupOf } from "../src/http.ts";
+import {
+  ActionError,
+  AllowedHosts,
+  Egress,
+  EgressError,
+  HttpClient,
+  HttpConnectionError,
+  HttpError,
+  isPublic,
+  Response,
+} from "../src/index.ts";
+import { followRedirect, isConnectionFailure, lookupOf } from "../src/http.ts";
 import { rejects, resolver, Server, toLocal } from "./helpers.ts";
 
 /** A path and a query that carry a secret, as the URL of a webhook does. */
@@ -348,6 +358,24 @@ describe("errors", () => {
     },
     "closed without answer": async () => new HttpClient(Egress.Any).get(await local((socket) => socket.destroy())),
     "no answer in time": async () => new HttpClient(Egress.Any, { timeout: 50 }).get(await local(() => undefined)),
+    "TLS cut": async () => {
+      const [tcp, port] = await tcpServer((socket) => socket.once("data", () => socket.resetAndDestroy()));
+      closing.push(tcp);
+      const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+      return client.get(`https://api.test:${String(port)}${SECRET_PATH}`);
+    },
+    "TLS closed": async () => {
+      const [tcp, port] = await tcpServer((socket) => socket.once("data", () => socket.end()));
+      closing.push(tcp);
+      const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+      return client.get(`https://api.test:${String(port)}${SECRET_PATH}`);
+    },
+    "TLS without answer": async () => {
+      const [tcp, port] = await tcpServer(() => undefined);
+      closing.push(tcp);
+      const client = new HttpClient(Egress.Any, { timeout: 200, resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+      return client.get(`https://api.test:${String(port)}${SECRET_PATH}`);
+    },
     "over the limit": async () => {
       server.routes.set(SECRET_PATH, [200, {}, "x".repeat(20)]);
       return new HttpClient(Egress.Any, { maxBody: 10 }).get(server.url(SECRET_PATH));
@@ -395,5 +423,133 @@ describe("errors", () => {
     expect(message).toBeDefined();
     expect(message).not.toContain("s3cr3t");
     expect(shown).not.toContain("s3cr3t");
+  });
+
+  test.each(["no connection", "not JSON"])("a failure keeps the error it comes from: %s", async (name) => {
+    const error = await caught(failures[name]?.() ?? Promise.resolve());
+    expect(error instanceof Error && error.cause instanceof Error).toBe(true);
+  });
+
+  test("a name that does not resolve keeps the error of the resolver", async () => {
+    const error = await caught(new HttpClient(Egress.Any).get("http://nowhere.invalid/"));
+    expect(error instanceof Error && error.cause instanceof Error).toBe(true);
+  });
+
+  /** The failures an action can try again: the connection, never the request or the answer. */
+  const connectionFailures = new Set([
+    "no address",
+    "no connection",
+    "closed without answer",
+    "no answer in time",
+    "TLS without answer",
+    "TLS cut",
+  ]);
+
+  test.each(Object.keys(failures))("only a failure of the connection is a connection error: %s", async (name) => {
+    const error = await caught(failures[name]?.() ?? Promise.resolve());
+    expect(error instanceof HttpConnectionError).toBe(connectionFailures.has(name));
+  });
+});
+
+/** What `request` fails with. */
+async function caught(request: Promise<unknown>): Promise<unknown> {
+  try {
+    await request;
+  } catch (e) {
+    return e;
+  }
+  throw new Error("no failure");
+}
+
+/** A port of 127.0.0.1 where nothing listens. */
+async function closedPort(): Promise<number> {
+  const tcp = createTcpServer();
+  await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+  const address = tcp.address();
+  await new Promise<void>((resolve) => {
+    tcp.close(() => {
+      resolve();
+    });
+  });
+  return typeof address === "object" && address !== null ? address.port : 0;
+}
+
+describe("connection errors, the only HTTP failures an action can try again", () => {
+  test("a refused connection is a connection error", async () => {
+    const port = await closedPort();
+    await rejects(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`), HttpConnectionError);
+  });
+
+  test("a name that does not resolve is a connection error", async () => {
+    await rejects(new HttpClient(Egress.Any).get("http://nowhere.invalid/"), HttpConnectionError);
+  });
+
+  test("a connection closed without an answer is a connection error", async () => {
+    const [tcp, port] = await tcpServer((socket) => socket.destroy());
+    await rejects(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`), HttpConnectionError);
+    tcp.close();
+  });
+
+  test("a body cut before its length is a connection error", async () => {
+    const [tcp, port] = await tcpServer((socket) => {
+      socket.end("HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nhalf");
+    });
+    await rejects(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`), HttpConnectionError);
+    tcp.close();
+  });
+
+  test("an unreadable status line is no connection error", async () => {
+    const [tcp, port] = await tcpServer((socket) => {
+      socket.end("HELLO\r\n\r\n");
+    });
+    const error = await caught(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`));
+    tcp.close();
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).not.toBeInstanceOf(HttpConnectionError);
+  });
+
+  test("a TLS failure is no connection error", async () => {
+    const [tcp, port] = await tcpServer((socket) => {
+      socket.end("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nplain");
+    });
+    const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+    const error = await caught(client.get(`https://api.test:${String(port)}/`));
+    tcp.close();
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).not.toBeInstanceOf(HttpConnectionError);
+  });
+
+  test("no answer in time is a connection error", async () => {
+    const [tcp, port] = await tcpServer(() => undefined);
+    const client = new HttpClient(Egress.Any, { timeout: 100 });
+    await rejects(client.get(`http://127.0.0.1:${String(port)}/`), HttpConnectionError);
+    tcp.close();
+  });
+
+  test("silence in the middle of the body is a connection error", async () => {
+    const [tcp, port] = await tcpServer((socket) => {
+      socket.write("HTTP/1.1 200 OK\r\ncontent-length: 10\r\n\r\nhalf");
+    });
+    const client = new HttpClient(Egress.Any, { timeout: 100 });
+    await rejects(client.get(`http://127.0.0.1:${String(port)}/`), HttpConnectionError);
+    tcp.close();
+  });
+
+  test.each(["ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH"])(
+    "a socket failing with %s is a connection error, as in the Python library",
+    (code) => {
+      expect(isConnectionFailure(Object.assign(new Error(code), { code }))).toBe(true);
+    },
+  );
+
+  test("a socket failing with another code, or a failure without a code, is no connection error", () => {
+    expect(isConnectionFailure(Object.assign(new Error("EPROTO"), { code: "EPROTO" }))).toBe(false);
+    expect(isConnectionFailure(new Error("ECONNRESET"))).toBe(false);
+    expect(isConnectionFailure({ code: "ECONNRESET" })).toBe(false);
+  });
+
+  test("a name without address is a connection error", async () => {
+    const client = new HttpClient(Egress.Any, { resolve: resolver({}) });
+    await rejects(client.get("http://nowhere.test/"), HttpConnectionError);
   });
 });

@@ -66,6 +66,14 @@ export class HttpError extends ActionError {
   override name = "HttpError";
 }
 
+/**
+ * The connection failed or broke: refused, lost, cut, no answer in time, or a name that does
+ * not resolve. The only HTTP failure an action can try again.
+ */
+export class HttpConnectionError extends HttpError {
+  override name = "HttpConnectionError";
+}
+
 /** The schema of a stream's records is not one the libraries for actions read. */
 export class SchemaError extends ActionError {
   override name = "SchemaError";

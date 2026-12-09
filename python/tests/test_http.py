@@ -5,7 +5,10 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from collections.abc import Callable, Sequence
+import struct
+import threading
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from urllib.parse import urlsplit
 
 import pytest
@@ -16,6 +19,7 @@ from cronplane_actions import (
     Egress,
     EgressError,
     HttpClient,
+    HttpConnectionError,
     HttpError,
     is_public,
 )
@@ -203,11 +207,143 @@ def test_a_name_without_address_or_connection_fails_with_its_name(server: Server
         client.get("http://down.test/")
 
 
+def test_a_refused_connection_is_a_connection_error() -> None:
+    client = HttpClient(
+        Egress.ANY, resolve=resolver({"down.test": ["127.0.0.1"]}), connect=_refused
+    )
+    with pytest.raises(HttpConnectionError, match=re.escape("down.test:80: no connection")):
+        client.get("http://down.test/")
+
+
+def test_a_connection_refused_on_each_address_names_every_address() -> None:
+    client = HttpClient(
+        Egress.ANY,
+        resolve=resolver({"down.test": ["127.0.0.1", "127.0.0.2"]}),
+        connect=_refused,
+    )
+    with pytest.raises(HttpConnectionError) as failure:
+        client.get("http://down.test/")
+    assert str(failure.value) == (
+        "down.test:80: no connection (127.0.0.1: refused; 127.0.0.2: refused)"
+    )
+
+
+def test_a_name_that_does_not_resolve_is_a_connection_error() -> None:
+    with pytest.raises(
+        HttpConnectionError, match=re.escape("nowhere.invalid: the name does not resolve")
+    ):
+        HttpClient(Egress.ANY).get("http://nowhere.invalid/")
+
+
+def test_a_name_without_address_is_a_connection_error() -> None:
+    with pytest.raises(
+        HttpConnectionError, match=re.escape("nowhere.test: the name resolves to no address")
+    ):
+        HttpClient(Egress.ANY, resolve=resolver({})).get("http://nowhere.test/")
+
+
+@contextmanager
+def answering(answer: bytes, *, silent: bool = False) -> Generator[str]:
+    """A server that reads one request, writes `answer` and closes the connection; `silent`,
+    it keeps the connection open, saying nothing more, until the client closes it."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(answer)
+            if silent:
+                connection.recv(1)
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    finally:
+        thread.join()
+        listener.close()
+
+
+def test_a_connection_closed_without_an_answer_is_a_connection_error() -> None:
+    with (
+        answering(b"") as url,
+        pytest.raises(HttpConnectionError, match=re.escape("GET http://127.0.0.1")),
+    ):
+        HttpClient(Egress.ANY).get(url)
+
+
+def test_a_body_cut_before_its_length_is_a_connection_error() -> None:
+    cut = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"
+    with (
+        answering(cut) as url,
+        pytest.raises(HttpConnectionError, match=re.escape("GET http://127.0.0.1")),
+    ):
+        HttpClient(Egress.ANY).get(url)
+
+
+def test_a_body_cut_before_its_length_tells_the_bytes_read_and_expected() -> None:
+    cut = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"
+    with answering(cut) as url, pytest.raises(HttpConnectionError) as failure:
+        HttpClient(Egress.ANY).get(url)
+    assert str(failure.value).endswith(": IncompleteRead(3 bytes read, 7 more expected)")
+
+
+def test_an_unreadable_status_line_is_no_connection_error() -> None:
+    with answering(b"HELLO\r\n\r\n") as url, pytest.raises(HttpError) as failure:
+        HttpClient(Egress.ANY).get(url)
+    assert not isinstance(failure.value, HttpConnectionError)
+    assert "GET http://127.0.0.1" in str(failure.value)
+
+
+def test_no_answer_in_time_is_a_connection_error() -> None:
+    with (
+        answering(b"", silent=True) as url,
+        pytest.raises(HttpConnectionError, match=re.escape("GET http://127.0.0.1")),
+    ):
+        HttpClient(Egress.ANY, timeout=0.2).get(url)
+
+
+def test_a_body_cut_at_the_limit_before_its_length_is_a_connection_error() -> None:
+    cut = b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\n0123456789"
+    with answering(cut) as url, pytest.raises(HttpConnectionError):
+        HttpClient(Egress.ANY, max_body=10).get(url)
+
+
+def test_silence_in_the_middle_of_the_body_is_a_connection_error() -> None:
+    start = b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"
+    with (
+        answering(start, silent=True) as url,
+        pytest.raises(HttpConnectionError, match=re.escape("GET http://127.0.0.1")),
+    ):
+        HttpClient(Egress.ANY, timeout=0.2).get(url)
+
+
+def test_a_connection_not_made_in_time_is_a_connection_error() -> None:
+    def too_slow(_address: IpAddress, _port: int, _timeout: float) -> socket.socket:
+        raise TimeoutError("timed out")
+
+    client = HttpClient(
+        Egress.ANY, resolve=resolver({"slow.test": ["127.0.0.1"]}), connect=too_slow
+    )
+    with pytest.raises(
+        HttpConnectionError, match=r"slow.test:80: no connection \(127.0.0.1: timed out\)"
+    ):
+        client.get("http://slow.test/")
+
+
 def test_tls_is_verified_against_the_name(server: Server) -> None:
     server.routes["/"] = (200, {}, b"plain")
     client = HttpClient(Egress.ANY, resolve=resolver({"api.test": ["127.0.0.1"]}))
     with pytest.raises(HttpError, match=re.escape("api.test: TLS")):
         client.get(f"https://api.test:{server.port}/")
+
+
+def test_a_tls_failure_is_no_connection_error(server: Server) -> None:
+    client = HttpClient(Egress.ANY, resolve=resolver({"api.test": ["127.0.0.1"]}))
+    with pytest.raises(HttpError) as failure:
+        client.get(f"https://api.test:{server.port}/")
+    assert not isinstance(failure.value, HttpConnectionError)
 
 
 def test_a_redirect_never_goes_from_https_to_http() -> None:
@@ -348,6 +484,51 @@ def _to_tls(server: Server) -> Callable[[], object]:
     return lambda: client.get(f"https://api.test:{server.port}{SECRET_PATH}")
 
 
+def _tls_without_answer(_server: Server) -> Callable[[], object]:
+    def request() -> object:
+        with answering(b"", silent=True) as url:
+            client = HttpClient(
+                Egress.ANY, timeout=0.2, resolve=resolver({"api.test": ["127.0.0.1"]})
+            )
+            return client.get(f"https://api.test:{urlsplit(url).port}{SECRET_PATH}")
+
+    return request
+
+
+def _tls_cut(_server: Server) -> Callable[[], object]:
+    return _tls_ended(reset=True)
+
+
+def _tls_closed(_server: Server) -> Callable[[], object]:
+    return _tls_ended(reset=False)
+
+
+def _tls_ended(*, reset: bool) -> Callable[[], object]:
+    """A request to a server that reads the TLS hello, then closes: by a reset or cleanly."""
+
+    def request() -> object:
+        listener = socket.create_server(("127.0.0.1", 0))
+
+        def cut() -> None:
+            connection, _ = listener.accept()
+            connection.recv(65536)
+            if reset:
+                # No lingering: closing sends a reset.
+                connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            connection.close()
+
+        thread = threading.Thread(target=cut)
+        thread.start()
+        try:
+            client = HttpClient(Egress.ANY, resolve=resolver({"api.test": ["127.0.0.1"]}))
+            return client.get(f"https://api.test:{listener.getsockname()[1]}{SECRET_PATH}")
+        finally:
+            thread.join()
+            listener.close()
+
+    return request
+
+
 def _over_limit(server: Server) -> Callable[[], object]:
     server.routes[SECRET_PATH] = (200, {}, b"x" * 20)
     return lambda: HttpClient(Egress.ANY, max_body=10).get(server.url(SECRET_PATH))
@@ -387,6 +568,9 @@ FAILURES: dict[str, Callable[[Server], Callable[[], object]]] = {
         f"http://api.test{SECRET_PATH}",
     ),
     "TLS": _to_tls,
+    "TLS without answer": _tls_without_answer,
+    "TLS cut": _tls_cut,
+    "TLS closed": _tls_closed,
     "over the limit": _over_limit,
     "not JSON": _not_json,
     "too many redirects": _redirect_loop,
@@ -414,3 +598,14 @@ def test_no_failure_of_the_client_shows_the_path_or_the_query(name: str, server:
     with pytest.raises(ActionError) as failed:
         request()
     assert "s3cr3t" not in str(failed.value)
+
+
+#: The failures an action can try again: the connection, never the request or the answer.
+CONNECTION_FAILURES = {"no address", "no connection", "TLS without answer", "TLS cut"}
+
+
+@pytest.mark.parametrize("name", FAILURES)
+def test_only_a_failure_of_the_connection_is_a_connection_error(name: str, server: Server) -> None:
+    with pytest.raises(ActionError) as failed:
+        FAILURES[name](server)()
+    assert isinstance(failed.value, HttpConnectionError) == (name in CONNECTION_FAILURES)

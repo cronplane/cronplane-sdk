@@ -14,6 +14,7 @@ from ._action import MAX_OUTPUT_BYTES, Action, Inputs, Network, Outputs, Scalar
 from ._errors import (
     ActionError,
     EgressError,
+    HttpConnectionError,
     HttpError,
     InputError,
     OutputError,
@@ -63,6 +64,7 @@ __all__ = [
     "Egress",
     "EgressError",
     "HttpClient",
+    "HttpConnectionError",
     "HttpError",
     "InputError",
     "Inputs",

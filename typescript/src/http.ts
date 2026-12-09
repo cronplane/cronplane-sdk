@@ -21,7 +21,7 @@ import https from "node:https";
 import type { LookupFunction } from "node:net";
 
 import { isPublic } from "./address.ts";
-import { ActionError, EgressError, HttpError } from "./errors.ts";
+import { ActionError, EgressError, HttpConnectionError, HttpError } from "./errors.ts";
 import { type JsonValue, parse } from "./json.ts";
 import { type AllowedHosts, checkPlain } from "./network.ts";
 
@@ -56,7 +56,7 @@ export async function systemResolve(host: string): Promise<readonly Address[]> {
     const found = await dnsLookup(host, { all: true, order: "verbatim" });
     return found.map(({ address, family }) => ({ address, family: family === 6 ? 6 : 4 }));
   } catch (e) {
-    throw new HttpError(`${host}: the name does not resolve: ${String(e)}`, { cause: e });
+    throw new HttpConnectionError(`${host}: the name does not resolve: ${String(e)}`, { cause: e });
   }
 }
 
@@ -194,7 +194,7 @@ export class HttpClient {
     this.allowed?.check(host, port);
     const addresses = await this.resolve(host);
     if (addresses.length === 0) {
-      throw new HttpError(`${host}: the name resolves to no address`);
+      throw new HttpConnectionError(`${host}: the name resolves to no address`);
     }
     if (this.egress === Egress.Public) {
       checkPublic(host, addresses);
@@ -209,12 +209,17 @@ export class HttpClient {
       let silence: ReturnType<typeof setTimeout> | undefined;
       const fail = (e: unknown): void => {
         clearTimeout(silence);
-        reject(e instanceof HttpError ? e : new HttpError(`${request.method} ${target.origin}: ${String(e)}`, { cause: e }));
+        if (e instanceof HttpError) {
+          reject(e);
+          return;
+        }
+        const failed = isConnectionFailure(e) ? HttpConnectionError : HttpError;
+        reject(new failed(`${request.method} ${target.origin}: ${String(e)}`, { cause: e }));
       };
       const heard = (): void => {
         clearTimeout(silence);
         silence = setTimeout(() => {
-          fail(new HttpError(`${request.method} ${target.origin}: no answer within ${String(this.timeout)} ms`));
+          fail(new HttpConnectionError(`${request.method} ${target.origin}: no answer within ${String(this.timeout)} ms`));
           sent.destroy();
         }, this.timeout);
       };
@@ -255,6 +260,14 @@ export class HttpClient {
       heard();
     });
   }
+}
+
+/** The codes of a connection refused, lost or cut. */
+const BROKEN = new Set(["ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH"]);
+
+/** Whether `e` is a connection refused, lost or cut: a failure an action can try again. */
+export function isConnectionFailure(e: unknown): boolean {
+  return e instanceof Error && "code" in e && typeof e.code === "string" && BROKEN.has(e.code);
 }
 
 /** A `lookup` for `node:http` that gives `addresses` and never resolves `host` again. */

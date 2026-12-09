@@ -22,7 +22,7 @@ from enum import StrEnum
 from typing import TypeAlias
 from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 
-from ._errors import ActionError, EgressError, HttpError
+from ._errors import ActionError, EgressError, HttpConnectionError, HttpError
 from ._json import JsonValue, parse
 from ._network import AllowedHosts, IpAddress, check_plain
 
@@ -80,7 +80,7 @@ def system_resolve(host: str, port: int) -> list[IpAddress]:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror as e:
-        raise HttpError(f"{host}: the name does not resolve: {e}") from e
+        raise HttpConnectionError(f"{host}: the name does not resolve: {e}") from e
     addresses: list[IpAddress] = []
     for info in infos:
         address = ipaddress.ip_address(str(info[4][0]))
@@ -181,7 +181,7 @@ class HttpClient:
             self.allowed.check(host, port)
         addresses = self.resolve(host, port)
         if not addresses:
-            raise HttpError(f"{host}: the name resolves to no address")
+            raise HttpConnectionError(f"{host}: the name resolves to no address")
         if self.egress is Egress.PUBLIC:
             for address in addresses:
                 if not is_public(address):
@@ -204,13 +204,18 @@ class HttpClient:
             connection.request(request.method, path, body=request.body, headers=request.headers)
             answer = connection.getresponse()
             body = answer.read(self.max_body + 1)
+            # read(n) gives a body cut before its Content-Length without an error.
+            if answer.length and len(body) <= self.max_body:
+                raise http.client.IncompleteRead(body, answer.length)
         except http.client.InvalidURL:
             # Its message and its cause hold the path and the query.
             raise HttpError(
                 f"{request.method} {origin(parts)}: the URL holds a space or a control character"
             ) from None
         except (OSError, http.client.HTTPException) as e:
-            raise HttpError(f"{request.method} {origin(parts)}: {e}") from e
+            broken = (ConnectionError, TimeoutError, http.client.IncompleteRead)
+            failed = HttpConnectionError if isinstance(e, broken) else HttpError
+            raise failed(f"{request.method} {origin(parts)}: {e}") from e
         finally:
             connection.close()
         if len(body) > self.max_body:
@@ -238,8 +243,11 @@ class HttpClient:
                 return context.wrap_socket(sock, server_hostname=host)
             except OSError as e:
                 sock.close()
-                raise HttpError(f"{host}: TLS: {e}") from e
-        raise HttpError(f"{host}:{port}: no connection ({'; '.join(failures)})")
+                # A handshake cut or without answer is the connection; a refused one is not.
+                broken = isinstance(e, ConnectionError | TimeoutError)
+                failed = HttpConnectionError if broken else HttpError
+                raise failed(f"{host}: TLS: {e}") from e
+        raise HttpConnectionError(f"{host}:{port}: no connection ({'; '.join(failures)})")
 
 
 def _target(url: str) -> SplitResult:

@@ -15,6 +15,7 @@ export { isLoopback, isPublic } from "./address.ts";
 export {
   ActionError,
   EgressError,
+  HttpConnectionError,
   HttpError,
   InputError,
   OutputError,
