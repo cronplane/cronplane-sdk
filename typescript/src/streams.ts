@@ -515,6 +515,24 @@ export class Streams {
   }
 
   /**
+   * The names of the streams the step was given, in name order: for an action
+   * that reads the streams its configuration names.
+   */
+  consumed(): string[] {
+    if (this.needed === undefined) {
+      return [];
+    }
+    const folder = join(this.needed, "streams");
+    if (!isFolder(folder)) {
+      return [];
+    }
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- under the path Cronplane gives
+    return readdirSync(folder)
+      .filter((name) => CONSUMED.test(name) && isFolder(join(folder, name)))
+      .sort();
+  }
+
+  /**
    * Opens the stream `name`, as `streams.consumes` writes it: `contacts`,
    * or `crm.contacts` after the step that produces it.
    */
@@ -625,4 +643,20 @@ function partFiles(folder: string): readonly string[] {
     throw new StreamError(`${folder}: its parts are numbered from 1, none missing`);
   }
   return numbers.map((number) => join(folder, partName(number)));
+}
+
+/** The errors that say a path leads to no folder; any other one is a failure. */
+const NO_FOLDER = new Set(["ENOENT", "ENOTDIR", "ELOOP"]);
+
+/** Whether `path` is a folder, through its links as the reader opens it. */
+function isFolder(path: string): boolean {
+  try {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- under the path Cronplane gives
+    return statSync(path).isDirectory();
+  } catch (e) {
+    if (e instanceof Error && "code" in e && typeof e.code === "string" && NO_FOLDER.has(e.code)) {
+      return false;
+    }
+    throw e;
+  }
 }

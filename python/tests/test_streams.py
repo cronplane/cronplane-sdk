@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -490,3 +491,66 @@ def test_the_golden_stream_of_the_contract_is_read(tmp_path: Path) -> None:
         assert list(reader) == case["records"]
     folder = _CONTRACT / case["folder"] / "streams" / case["name"]
     assert sorted(p.name for p in folder.iterdir() if p.name != "schema.json") == case["parts"]
+
+
+def test_the_streams_a_step_consumes_are_the_folders_it_was_given(
+    producer: Streams, consumer: Streams
+) -> None:
+    producer.writer("deals", SCHEMA).close()
+    _contacts(producer, [])
+    assert producer.files is not None
+    (producer.files / "streams" / "notes.txt").write_text("not a stream")
+    (producer.files / "streams" / "Not_A_Stream").mkdir()
+    assert consumer.consumed() == ("contacts", "deals")
+
+
+def test_a_step_given_no_stream_consumes_none(tmp_path: Path) -> None:
+    assert Streams(tmp_path / "out", None, "s").consumed() == ()
+    assert Streams(tmp_path / "out", tmp_path / "needed", "s").consumed() == ()
+
+
+def test_a_stream_given_by_a_link_is_consumed_as_reader_opens_it(
+    producer: Streams, tmp_path: Path
+) -> None:
+    _contacts(producer, [])
+    assert producer.files is not None
+    needed = tmp_path / "linked"
+    (needed / "streams").mkdir(parents=True)
+    (needed / "streams" / "contacts").symlink_to(producer.files / "streams" / "contacts")
+    consumer = Streams(tmp_path / "out", needed, "s")
+    assert consumer.consumed() == ("contacts",)
+    with consumer.reader("contacts") as reader:
+        assert list(reader) == []
+
+
+def test_a_step_whose_streams_is_a_file_consumes_none(tmp_path: Path) -> None:
+    (tmp_path / "needed").mkdir()
+    (tmp_path / "needed" / "streams").write_text("not a folder")
+    assert Streams(tmp_path / "out", tmp_path / "needed", "s").consumed() == ()
+
+
+def test_a_step_whose_needed_files_is_a_file_consumes_none(tmp_path: Path) -> None:
+    (tmp_path / "needed").write_text("not a folder")
+    assert Streams(tmp_path / "out", tmp_path / "needed", "s").consumed() == ()
+
+
+# Root reads any folder, whatever its mode.
+@pytest.mark.skipif(os.geteuid() == 0, reason="root ignores the permissions")
+def test_streams_the_step_may_not_read_are_a_failure_not_none(tmp_path: Path) -> None:
+    needed = tmp_path / "needed"
+    (needed / "streams").mkdir(parents=True)
+    needed.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            Streams(tmp_path / "out", needed, "s").consumed()
+    finally:
+        needed.chmod(0o700)
+
+
+def test_a_loop_of_links_among_the_streams_is_not_a_stream(
+    producer: Streams, consumer: Streams
+) -> None:
+    _contacts(producer, [])
+    assert producer.files is not None
+    (producer.files / "streams" / "loop").symlink_to(producer.files / "streams" / "loop")
+    assert consumer.consumed() == ("contacts",)

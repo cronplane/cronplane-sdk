@@ -9,9 +9,11 @@ are more of them than it allows.
 
 from __future__ import annotations
 
+import errno
 import gzip
 import json
 import re
+import stat
 import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -36,6 +38,8 @@ _STREAM: Final = re.compile(r"[a-z][a-z0-9_]{0,62}")
 _CONSUMED: Final = re.compile(r"(?:[a-z][a-z0-9_-]{0,62}\.)?[a-z][a-z0-9_]{0,62}")
 _PART: Final = re.compile(r"part-([0-9]{5})\.jsonl\.gz")
 _SCHEMA_FILE: Final = "schema.json"
+# The errors that say a path leads to no folder; any other one is a failure.
+_NO_FOLDER: Final = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
 
 
 def _line(value: JsonValue, what: str) -> bytes:
@@ -334,6 +338,22 @@ class Streams:
             self._rejected(stream, keys, max_rejected),
         )
 
+    def consumed(self) -> tuple[str, ...]:
+        """The names of the streams the step was given, in name order: for an
+        action that reads the streams its configuration names."""
+        if self.needed is None:
+            return ()
+        folder = self.needed / "streams"
+        if not _is_folder(folder):
+            return ()
+        return tuple(
+            sorted(
+                path.name
+                for path in folder.iterdir()
+                if _CONSUMED.fullmatch(path.name) and _is_folder(path)
+            )
+        )
+
     def reader(self, name: str, *, max_rejected: int = 0, validate: bool = True) -> StreamReader:
         """Opens the stream `name`, as `streams.consumes` writes it: `contacts`,
         or `crm.contacts` after the step that produces it."""
@@ -413,3 +433,13 @@ def _part_files(folder: Path) -> tuple[Path, ...]:
     if numbers != list(range(1, len(numbers) + 1)):
         raise StreamError(f"{folder}: its parts are numbered from 1, none missing")
     return tuple(folder / f"part-{number:05d}.jsonl.gz" for number in numbers)
+
+
+def _is_folder(path: Path) -> bool:
+    """Whether `path` is a folder, through its links as the reader opens it."""
+    try:
+        return stat.S_ISDIR(path.stat().st_mode)
+    except OSError as e:
+        if e.errno in _NO_FOLDER:
+            return False
+        raise

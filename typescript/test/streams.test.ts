@@ -1,7 +1,7 @@
 /** Streams of records between steps: what a step writes, what the next reads. */
 
 import { beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 
@@ -546,5 +546,59 @@ describe("the streams of the contract", () => {
     expect(records.map((record) => JSON.stringify(record))).toEqual(c.get("records").list().map((record) => JSON.stringify(record.value)));
     const parts = readdirSync(join(golden, "streams", c.get("name").text())).filter((name) => name !== "schema.json");
     expect(parts.sort()).toEqual(c.get("parts").list().map((name) => name.text()));
+  });
+});
+
+describe("the streams a step consumes", () => {
+  test("are the folders it was given, in name order", async () => {
+    await producer.writer("deals", SCHEMA).use(() => undefined);
+    await contacts([]);
+    writeFileSync(join(dir, "export", "streams", "notes.txt"), "not a stream");
+    mkdirSync(join(dir, "export", "streams", "Not_A_Stream"));
+    expect(consumer.consumed()).toEqual(["contacts", "deals"]);
+  });
+
+  test("are none when it was given none", () => {
+    expect(new Streams(join(dir, "out"), undefined, "s").consumed()).toEqual([]);
+    expect(new Streams(join(dir, "out"), join(dir, "needed"), "s").consumed()).toEqual([]);
+  });
+
+  test("hold a stream given by a link, as the reader opens it", async () => {
+    await contacts([]);
+    const needed = join(dir, "linked");
+    mkdirSync(join(needed, "streams"), { recursive: true });
+    symlinkSync(join(dir, "export", "streams", "contacts"), join(needed, "streams", "contacts"));
+    const linked = new Streams(join(dir, "out"), needed, "s");
+    expect(linked.consumed()).toEqual(["contacts"]);
+    expect(await linked.reader("contacts").use(read)).toEqual([]);
+  });
+
+  test("are none when its streams is a file", () => {
+    mkdirSync(join(dir, "needed"));
+    writeFileSync(join(dir, "needed", "streams"), "not a folder");
+    expect(new Streams(join(dir, "out"), join(dir, "needed"), "s").consumed()).toEqual([]);
+  });
+
+  test("are none when its needed files is a file", () => {
+    writeFileSync(join(dir, "needed"), "not a folder");
+    expect(new Streams(join(dir, "out"), join(dir, "needed"), "s").consumed()).toEqual([]);
+  });
+
+  // Root reads any folder, whatever its mode.
+  test.skipIf(process.getuid?.() === 0)("are a failure, not none, when the step may not read them", () => {
+    const needed = join(dir, "needed");
+    mkdirSync(join(needed, "streams"), { recursive: true });
+    chmodSync(needed, 0);
+    try {
+      expect(() => new Streams(join(dir, "out"), needed, "s").consumed()).toThrow(expect.objectContaining({ code: "EACCES" }));
+    } finally {
+      chmodSync(needed, 0o700);
+    }
+  });
+
+  test("hold no loop of links", async () => {
+    await contacts([]);
+    symlinkSync(join(dir, "export", "streams", "loop"), join(dir, "export", "streams", "loop"));
+    expect(consumer.consumed()).toEqual(["contacts"]);
   });
 });
