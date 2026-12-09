@@ -41,6 +41,7 @@ export {
   MappingRun,
   Rejected,
   type RunTime,
+  asText,
 } from "./mapping-tree.ts";
 export { AllowedHosts } from "./network.ts";
 export {

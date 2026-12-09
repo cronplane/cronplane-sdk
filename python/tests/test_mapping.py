@@ -21,6 +21,7 @@ from cronplane_actions import (
     MappingNode,
     Rejected,
     ResolutionError,
+    as_text,
 )
 from cronplane_actions._json import JsonValue
 from cronplane_actions._mapping_check import (
@@ -54,6 +55,7 @@ _REFUSED = cast("list[dict[str, JsonValue]]", _CASES["refused"])
 _RESERVED = cast("list[str]", _CASES["reserved"])
 _VALUES = cast("list[dict[str, JsonValue]]", _CASES["values"])
 _CONSTANTS = cast("list[dict[str, JsonValue]]", _CASES["constants"])
+_TEXTS = cast("list[dict[str, JsonValue]]", _CASES["texts"])
 _DOCUMENTS = cast("list[dict[str, JsonValue]]", _CASES["documents"])
 _LIMITS = cast("dict[str, int]", _CASES["limits"])
 
@@ -329,6 +331,11 @@ def test_a_leaf_gives_its_value_for_a_record(case: dict[str, JsonValue]) -> None
 def test_a_leaf_tells_the_values_it_writes_without_a_record(case: dict[str, JsonValue]) -> None:
     leaf = _leaf(_parse(case), str(case["leaf"]))
     assert (list(leaf.constants), leaf.reads_record) == (case["constants"], case["reads_record"])
+
+
+@pytest.mark.parametrize("case", _TEXTS, ids=_case_id)
+def test_a_value_reads_as_the_text_every_library_writes(case: dict[str, JsonValue]) -> None:
+    assert as_text(case["value"]) == case["text"]
 
 
 def test_a_run_without_time_zone_is_refused() -> None:

@@ -9433,5 +9433,32 @@
       "constants": [],
       "reads_record": true
     }
+  ],
+  "texts": [
+    {
+      "name": "text stays as it is",
+      "value": "MME",
+      "text": "MME"
+    },
+    {
+      "name": "a whole number has no fraction",
+      "value": 12,
+      "text": "12"
+    },
+    {
+      "name": "a whole number read as a float has no fraction",
+      "value": 12.0,
+      "text": "12"
+    },
+    {
+      "name": "a decimal keeps its fraction",
+      "value": 1.5,
+      "text": "1.5"
+    },
+    {
+      "name": "a boolean is JSON's text",
+      "value": true,
+      "text": "true"
+    }
   ]
 }

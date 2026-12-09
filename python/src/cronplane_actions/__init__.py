@@ -38,6 +38,7 @@ from ._mapping_tree import (
     MappingProblem,
     MappingRun,
     Rejected,
+    as_text,
 )
 from ._network import AllowedHosts
 from ._resolution import DocumentElement, DocumentFile, Rejection, Resolution, ResolutionError
@@ -95,5 +96,6 @@ __all__ = [
     "StreamWriter",
     "Streams",
     "VersionError",
+    "as_text",
     "is_public",
 ]

@@ -18,6 +18,7 @@ import {
   MappingNode,
   Rejected,
   ResolutionError,
+  asText,
 } from "../src/index.ts";
 import { MAX_DEPTH, MAX_NODES, MAX_TABLE, MAX_TEXT_BYTES, RESERVED_WORDS } from "../src/mapping-check.ts";
 import { Case, directory } from "./helpers.ts";
@@ -189,6 +190,12 @@ describe("the values a leaf writes without a record", () => {
     const leaf = leafAt(parse(item), item.get("leaf").text());
     expect<readonly JsonValue[]>(leaf.constants).toEqual(item.get("constants").list().map((value) => value.value));
     expect<JsonValue>(leaf.readsRecord).toBe(item.get("reads_record").value);
+  });
+});
+
+describe("the text of a value", () => {
+  test.each(CASES.get("texts").list().map((item) => item.named()))("%s", (_, item) => {
+    expect(asText(item.get("value").value)).toBe(item.get("text").text());
   });
 });
 
