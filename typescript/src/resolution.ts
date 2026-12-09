@@ -20,6 +20,7 @@ import {
   MappingNode,
   type MappingRun,
   quoted,
+  type Refuses,
   Rejected,
 } from "./mapping-tree.ts";
 
@@ -71,6 +72,8 @@ export interface ResolveOptions {
   readonly startedAt: Date;
   /** Whether the target needs a value for a leaf: a null one rejects its record. */
   readonly required: (leaf: MappingLeaf) => boolean;
+  /** Why the target refuses the element of a record; it rejects the record. */
+  readonly refuses?: Refuses | null;
 }
 
 /** What becomes of a record of a repeated node. */
@@ -259,6 +262,11 @@ export class Resolution implements Disposable {
     const reference = this.db.prepare("INSERT INTO refs VALUES (?, ?, ?, ?, ?)");
     for (const [n, record] of this.records(stream)) {
       let reason = fault(node, record, run, this.options.required);
+      const refuses = this.options.refuses;
+      if (reason === null && refuses) {
+        const refused = refuses(node, [...leaves(node)].map((leaf) => [leaf, kept(leaf.value(record, run))] as const));
+        reason = refused === null ? null : `${node.path}: ${refused}`;
+      }
       const split = splits ? field(record, splitBy[1]) : null;
       if (reason === null && splits && split === null) {
         reason = `${node.path}: its split value ${splitBy[1]} is null`;

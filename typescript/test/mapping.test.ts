@@ -16,6 +16,7 @@ import {
   Kept,
   MappingLeaf,
   MappingNode,
+  type Refuses,
   Rejected,
   ResolutionError,
   asText,
@@ -323,6 +324,17 @@ function element(item: DocumentElement): JsonValue {
   return { node: item.node.name, values, children: item.children.flatMap((group) => [...group].map(element)) };
 }
 
+/** The rule of a case: an element is refused when more than one of `leaves`
+ * has a value, as when a record fills two branches of a choice. */
+function refusing(rule: Case): Refuses | null {
+  if (rule.value === null) {
+    return null;
+  }
+  const leaves = new Set(rule.get("leaves").list().map((path) => path.text()));
+  const reason = rule.get("reason").text();
+  return (_, values) => (values.filter(([leaf, value]) => leaves.has(leaf.path) && value !== null).length > 1 ? reason : null);
+}
+
 /** The files and rejections of the records of a case, as the contract writes them. */
 function resolved(item: Case): { files: JsonValue[]; rejections: string[] } {
   const mapping = parse(item);
@@ -331,6 +343,7 @@ function resolved(item: Case): { files: JsonValue[]; rejections: string[] } {
     workdir: directory(),
     startedAt: new Date(item.get("started_at").text()),
     required: (leaf) => required.has(leaf.path),
+    refuses: refusing(item.get("refuses")),
   });
   try {
     for (const [stream, records] of item.get("streams").entries()) {
@@ -364,11 +377,20 @@ describe("the records of a mapping resolved into files", () => {
   });
 });
 
+test("a record the action refuses says where and why", () => {
+  const left = leftOut(
+    { people: { person: { from: "people", key: ["id"], "@id": { column: "id" } } } },
+    { people: [{ id: 1 }] },
+    { refuses: (node, values) => `${node.name} ${JSON.stringify(values.map(([, value]) => value))}` },
+  );
+  expect(left.map(([, , , reason]) => reason)).toEqual(["people/person: person [1]"]);
+});
+
 /** Each record left out of `document` for `streams`: its stream, record, key and reason, sorted. */
 function leftOut(
   document: JsonValue,
   streams: Record<string, Record<string, JsonValue>[]>,
-  options: { files?: JsonValue; required?: readonly string[] } = {},
+  options: { files?: JsonValue; required?: readonly string[]; refuses?: Refuses } = {},
 ): [string, JsonValue, JsonValue, string][] {
   const value: Record<string, JsonValue> = { version: 1, document };
   if (options.files !== undefined) {
@@ -384,6 +406,7 @@ function leftOut(
     workdir: directory(),
     startedAt: new Date("2026-12-08T02:00:00Z"),
     required: (leaf) => required.has(leaf.path),
+    refuses: options.refuses ?? null,
   });
   for (const [stream, records] of Object.entries(streams)) {
     found.load(stream, records);

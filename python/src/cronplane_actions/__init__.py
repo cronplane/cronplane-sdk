@@ -37,6 +37,7 @@ from ._mapping_tree import (
     MappingNode,
     MappingProblem,
     MappingRun,
+    Refuses,
     Rejected,
     as_text,
 )
@@ -78,6 +79,7 @@ __all__ = [
     "Outputs",
     "Problem",
     "RecordSchema",
+    "Refuses",
     "Rejected",
     "RejectedError",
     "Rejection",

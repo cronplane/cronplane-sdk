@@ -30,7 +30,7 @@ from ._mapping_tree import (
 
 if TYPE_CHECKING:
     from ._mapping import DocumentMapping
-    from ._mapping_tree import MappingRun
+    from ._mapping_tree import MappingRun, Refuses
 
 
 #: What a file name may not hold: anything but `[A-Za-z0-9._-]`.
@@ -159,12 +159,14 @@ class Resolution:
         workdir: Path,
         started_at: datetime,
         required: Callable[[MappingLeaf], bool],
+        refuses: Refuses | None = None,
     ) -> None:
         import sqlite3  # noqa: PLC0415 - loaded only by the actions that resolve
 
         self._mapping = mapping
         self._started_at = started_at
         self._required = required
+        self._refuses = refuses
         self._nodes = list(_repeated(mapping.document, None))
         handle, name = tempfile.mkstemp(prefix="mapping-", suffix=".sqlite", dir=workdir)
         os.close(handle)
@@ -269,6 +271,10 @@ class Resolution:
         stream = node.stream or ""
         for n, record in self._records(stream):
             reason = _fault(node, record, run, self._required)
+            if reason is None and self._refuses is not None:
+                values = tuple((leaf, _kept(leaf.value(record, run))) for leaf in _leaves(node))
+                refused = self._refuses(node, values)
+                reason = f"{node.path}: {refused}" if refused is not None else None
             split = record.get(split_by[1]) if split_by is not None and splits else None
             if reason is None and splits and split is None:
                 reason = f"{node.path}: its split value {split_by[1] if split_by else ''} is null"

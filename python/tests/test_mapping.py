@@ -19,6 +19,7 @@ from cronplane_actions import (
     Kept,
     MappingLeaf,
     MappingNode,
+    Refuses,
     Rejected,
     ResolutionError,
     as_text,
@@ -356,6 +357,21 @@ def _element(element: DocumentElement) -> JsonValue:
     return {"node": element.node.name, "values": values, "children": children}
 
 
+def _refuses(rule: JsonValue) -> Refuses | None:
+    """The rule of a case: an element is refused when more than one of `leaves`
+    has a value, as when a record fills two branches of a choice."""
+    if not isinstance(rule, dict):
+        return None
+    leaves = set(cast("list[str]", rule["leaves"]))
+    reason = str(rule["reason"])
+
+    def refuses(_: MappingNode, values: tuple[tuple[MappingLeaf, JsonValue], ...]) -> str | None:
+        filled = [leaf for leaf, value in values if leaf.path in leaves and value is not None]
+        return reason if len(filled) > 1 else None
+
+    return refuses
+
+
 @pytest.mark.parametrize("case", _DOCUMENTS, ids=_case_id)
 def test_a_mapping_resolves_its_records_into_files(
     case: dict[str, JsonValue], tmp_path: Path
@@ -367,6 +383,7 @@ def test_a_mapping_resolves_its_records_into_files(
         workdir=tmp_path,
         started_at=datetime.fromisoformat(str(case["started_at"])),
         required=lambda leaf: leaf.path in required,
+        refuses=_refuses(case.get("refuses")),
     ) as resolution:
         for stream, records in streams.items():
             resolution.load(stream, records)
@@ -624,3 +641,19 @@ def test_escaped_names_and_the_document_node() -> None:
     assert (top.name, top.path, row.name, row.path) == ("key", "key", "from", "key/from")
     assert isinstance(leaf, MappingLeaf)
     assert (leaf.name, leaf.path) == ("value", "key/from/value")
+
+
+def test_a_record_the_action_refuses_says_where_and_why(tmp_path: Path) -> None:
+    person: JsonValue = {"from": "people", "key": ["id"], "@id": {"column": "id"}}
+    mapping = _checked({"people": {"person": person}}, people=["id"])
+    started = datetime.fromisoformat("2026-12-08T02:00:00Z")
+    with mapping.resolve(
+        workdir=tmp_path,
+        started_at=started,
+        required=lambda _: False,
+        refuses=lambda node, values: f"{node.name} {[value for _, value in values]}",
+    ) as found:
+        found.load("people", [{"id": 1}])
+        assert [rejection.reason for rejection in found.rejections()] == [
+            "people/person: person [1]"
+        ]

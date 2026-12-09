@@ -39,6 +39,7 @@ export {
   MappingNode,
   MappingProblem,
   MappingRun,
+  type Refuses,
   Rejected,
   type RunTime,
   asText,

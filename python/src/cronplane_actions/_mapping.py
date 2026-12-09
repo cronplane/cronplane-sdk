@@ -18,6 +18,7 @@ from ._mapping_tree import (
     MappingNode,
     MappingProblem,
     MappingRun,
+    Refuses,
 )
 
 if TYPE_CHECKING:
@@ -50,13 +51,15 @@ class DocumentMapping:
         workdir: Path,
         started_at: datetime,
         required: Callable[[MappingLeaf], bool],
+        refuses: Refuses | None = None,
     ) -> Resolution:
         """Level 3: the records of the run, kept in a database in `workdir`
         while the resolution is open, resolved into files and rejections.
-        `required` says whether the target needs a value for a leaf."""
+        `required` says whether the target needs a value for a leaf;
+        `refuses`, why the target refuses the element of a record."""
         from ._resolution import Resolution  # noqa: PLC0415 - sqlite3 only when used
 
-        return Resolution(self, workdir, started_at, required)
+        return Resolution(self, workdir, started_at, required, refuses)
 
     def run(self, *, started_at: datetime, split: str | None) -> MappingRun:
         """The run of one file: when the run started, and its split value."""

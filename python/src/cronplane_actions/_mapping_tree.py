@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from enum import StrEnum
@@ -288,3 +288,9 @@ class MappingNode:
     parent: tuple[str, ...] | None = None
     #: Whether it keeps only the records a kept leaf references.
     only_referenced: bool = False
+
+
+#: A rule of the action that refuses the element of a record: given its repeated
+#: node and the values of its leaves and of the leaves of its nodes that are not
+#: repeated, why, or `None`.
+Refuses: TypeAlias = Callable[[MappingNode, tuple[tuple[MappingLeaf, JsonValue], ...]], str | None]

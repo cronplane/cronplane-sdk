@@ -343,3 +343,10 @@ function daysIn(year: number, month: number): number {
 function pad(value: number, width: number): string {
   return String(value).padStart(width, "0");
 }
+
+/**
+ * A rule of the action that refuses the element of a record: given its repeated
+ * node and the values of its leaves and of the leaves of its nodes that are not
+ * repeated, why, or `null`.
+ */
+export type Refuses = (node: MappingNode, values: readonly (readonly [MappingLeaf, JsonValue])[]) => string | null;

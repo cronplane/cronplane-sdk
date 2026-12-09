@@ -9219,6 +9219,133 @@
           }
         }
       ]
+    },
+    {
+      "name": "a record the action refuses is rejected, with the records under it",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "people": {
+            "person": {
+              "from": "people",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "first_name": {
+                "column": "first_name"
+              },
+              "company": {
+                "column": "company"
+              },
+              "phone": {
+                "from": "phones",
+                "parent": {
+                  "person": "person_id"
+                },
+                "@n": {
+                  "column": "n"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "people": [
+          "id",
+          "first_name",
+          "company"
+        ],
+        "phones": [
+          "person_id",
+          "n"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "streams": {
+        "people": [
+          {
+            "id": 1,
+            "first_name": "Ann",
+            "company": null
+          },
+          {
+            "id": 2,
+            "first_name": "Bob",
+            "company": "Acme"
+          }
+        ],
+        "phones": [
+          {
+            "person_id": 1,
+            "n": "01"
+          },
+          {
+            "person_id": 2,
+            "n": "02"
+          }
+        ]
+      },
+      "required": [],
+      "refuses": {
+        "leaves": [
+          "people/person/first_name",
+          "people/person/company"
+        ],
+        "reason": "fills two branches of a choice"
+      },
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "people",
+              "values": {},
+              "children": [
+                {
+                  "node": "person",
+                  "values": {
+                    "@id": 1,
+                    "first_name": "Ann"
+                  },
+                  "children": [
+                    {
+                      "node": "phone",
+                      "values": {
+                        "@n": "01"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "rejections": [
+        {
+          "stream": "people",
+          "record": {
+            "id": 2,
+            "first_name": "Bob",
+            "company": "Acme"
+          }
+        },
+        {
+          "stream": "phones",
+          "record": {
+            "person_id": 2,
+            "n": "02"
+          }
+        }
+      ]
     }
   ],
   "constants": [
