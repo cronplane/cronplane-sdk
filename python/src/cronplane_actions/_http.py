@@ -112,7 +112,7 @@ class Response:
         try:
             return parse(self.body)
         except ValueError as e:
-            raise HttpError(f"{self.url}: the response is not JSON: {e}") from e
+            raise HttpError(f"{origin(urlsplit(self.url))}: the response is not JSON: {e}") from e
 
 
 @dataclass(frozen=True)
@@ -171,7 +171,7 @@ class HttpClient:
             if response.status not in _REDIRECTS or location is None:
                 return response
             current = follow_redirect(current, location, response.status)
-        raise HttpError(f"{url}: more than {self.max_redirects} redirects")
+        raise HttpError(f"{origin(urlsplit(url))}: more than {self.max_redirects} redirects")
 
     def _send(self, request: Request) -> Response:
         parts = _target(request.url)
@@ -204,12 +204,17 @@ class HttpClient:
             connection.request(request.method, path, body=request.body, headers=request.headers)
             answer = connection.getresponse()
             body = answer.read(self.max_body + 1)
+        except http.client.InvalidURL:
+            # Its message and its cause hold the path and the query.
+            raise HttpError(
+                f"{request.method} {origin(parts)}: the URL holds a space or a control character"
+            ) from None
         except (OSError, http.client.HTTPException) as e:
-            raise HttpError(f"{request.method} {request.url}: {e}") from e
+            raise HttpError(f"{request.method} {origin(parts)}: {e}") from e
         finally:
             connection.close()
         if len(body) > self.max_body:
-            raise HttpError(f"{request.url}: the response is over {self.max_body} bytes")
+            raise HttpError(f"{origin(parts)}: the response is over {self.max_body} bytes")
         headers: dict[str, str] = {}
         for name, value in answer.getheaders():
             key = name.lower()
@@ -238,25 +243,39 @@ class HttpClient:
 
 
 def _target(url: str) -> SplitResult:
-    """`url` split, when it is an absolute http(s) URL without credentials."""
-    parts = urlsplit(url)
+    """`url` split, when it is an absolute http(s) URL without credentials, of a valid port."""
+    try:
+        parts = urlsplit(url)
+    except ValueError as e:
+        raise HttpError("not a URL") from e
     if parts.scheme not in ("http", "https"):
-        raise HttpError(f"{url}: an http or https URL is expected")
+        raise HttpError(f"{parts.scheme}: an http or https URL is expected")
     if not parts.hostname:
-        raise HttpError(f"{url}: the URL has no host")
+        raise HttpError("the URL has no host")
     if parts.username is not None or parts.password is not None:
         raise HttpError(f"{parts.hostname}: credentials in the URL: pass them in a header")
+    _port(parts)
     return parts
+
+
+def origin(parts: SplitResult) -> str:
+    """The origin of a URL, for an error: its path and its query may carry a secret."""
+    name = parts.hostname or ""
+    host = f"{parts.scheme}://[{name}]" if ":" in name else f"{parts.scheme}://{name}"
+    port = parts.port
+    return host if port in (None, _default_port(parts.scheme)) else f"{host}:{port}"
 
 
 def _port(parts: SplitResult) -> int:
     try:
         port = parts.port
     except ValueError as e:
-        raise HttpError(f"{parts.geturl()}: {e}") from e
-    if port is not None:
-        return port
-    return 443 if parts.scheme == "https" else 80
+        raise HttpError(f"{parts.hostname}: {e}") from e
+    return _default_port(parts.scheme) if port is None else port
+
+
+def _default_port(scheme: str) -> int:
+    return 443 if scheme == "https" else 80
 
 
 def follow_redirect(current: Request, location: str, status: int) -> Request:
@@ -266,7 +285,7 @@ def follow_redirect(current: Request, location: str, status: int) -> Request:
     target = urljoin(current.url, location)
     old, new = urlsplit(current.url), _target(target)
     if old.scheme == "https" and new.scheme != "https":
-        raise HttpError(f"{current.url}: redirected to {target}, from https to http")
+        raise HttpError(f"{origin(old)}: redirected to {origin(new)}, from https to http")
     method, body = current.method, current.body
     headers = dict(current.headers)
     if status == _SEE_OTHER or (status in _MOVED and method == "POST"):

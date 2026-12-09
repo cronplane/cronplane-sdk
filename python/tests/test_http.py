@@ -5,11 +5,13 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from urllib.parse import urlsplit
 
 import pytest
 
 from cronplane_actions import (
+    ActionError,
     AllowedHosts,
     Egress,
     EgressError,
@@ -17,7 +19,7 @@ from cronplane_actions import (
     HttpError,
     is_public,
 )
-from cronplane_actions._http import IpAddress, Request, follow_redirect
+from cronplane_actions._http import IpAddress, Request, follow_redirect, origin
 
 from .conftest import Server
 
@@ -215,13 +217,22 @@ def test_a_redirect_never_goes_from_https_to_http() -> None:
     assert follow_redirect(request, "/b", 301).url == "https://api.test/b"
 
 
+@pytest.mark.parametrize(
+    ("location", "kept"),
+    [("https://api.test:443/b", True), ("https://api.test:80/b", False)],
+)
+def test_an_https_url_without_port_is_the_origin_of_port_443(location: str, kept: bool) -> None:
+    request = Request("GET", "https://api.test/a", {"authorization": "Bearer s3cr3t"}, None)
+    assert ("authorization" in follow_redirect(request, location, 302).headers) is kept
+
+
 def test_a_head_redirected_by_303_stays_a_head() -> None:
     request = Request("HEAD", "http://api.test/a", {"content-type": "text/plain"}, None)
     followed = follow_redirect(request, "/b", 303)
     assert (followed.method, followed.headers) == ("HEAD", {})
 
 
-def test_a_server_closing_without_answer_is_an_http_error() -> None:
+def test_a_server_closing_without_answer_fails_with_the_method_and_the_origin_only() -> None:
     listener = socket.create_server(("127.0.0.1", 0))
     port = listener.getsockname()[1]
 
@@ -232,6 +243,174 @@ def test_a_server_closing_without_answer_is_an_http_error() -> None:
         return client
 
     client = HttpClient(Egress.ANY, resolve=resolver({"api.test": ["127.0.0.1"]}), connect=hang_up)
-    with pytest.raises(HttpError, match=re.escape("GET http://api.test/")):
-        client.get("http://api.test/")
+    with pytest.raises(HttpError) as failed:
+        client.get("http://api.test/hooks/s3cr3t?sig=s3cr3t")
     listener.close()
+    assert str(failed.value).startswith("GET http://api.test: ")
+    assert "s3cr3t" not in str(failed.value)
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        ("http://api.test:8080/hooks/s3cr3t", "http://api.test:8080"),
+        ("https://api.test:443/hooks/s3cr3t", "https://api.test"),
+        ("http://api.test:80/hooks/s3cr3t", "http://api.test"),
+        ("https://api.test:80/hooks/s3cr3t", "https://api.test:80"),
+    ],
+)
+def test_the_origin_shows_a_port_only_when_it_is_not_the_default(url: str, shown: str) -> None:
+    assert origin(urlsplit(url)) == shown
+
+
+def test_the_origin_keeps_the_brackets_of_an_ipv6_address() -> None:
+    assert origin(urlsplit("http://[2001:db8::1]:8080/hooks/s3cr3t")) == "http://[2001:db8::1]:8080"
+
+
+#: A path and a query that carry a secret, as the URL of a webhook does.
+SECRET_PATH = "/hooks/s3cr3t?sig=s3cr3t"  # noqa: S105 # a fake secret, under test
+
+
+def failure(request: Callable[[], object]) -> str:
+    """The message of the `HttpError` that `request` fails with."""
+    with pytest.raises(HttpError) as failed:
+        request()
+    return str(failed.value)
+
+
+def test_a_response_over_the_limit_fails_with_the_origin_only(server: Server) -> None:
+    server.routes[SECRET_PATH] = (200, {}, b"x" * 20)
+    client = HttpClient(Egress.ANY, max_body=10)
+    error = failure(lambda: client.get(server.url(SECRET_PATH)))
+    assert error == f"http://127.0.0.1:{server.port}: the response is over 10 bytes"
+
+
+def test_a_response_that_is_not_json_fails_with_the_origin_only(server: Server) -> None:
+    server.routes[SECRET_PATH] = (200, {}, b"hello")
+    response = HttpClient(Egress.ANY).get(server.url(SECRET_PATH))
+    error = failure(response.json)
+    assert error.startswith(f"http://127.0.0.1:{server.port}: the response is not JSON: ")
+    assert "s3cr3t" not in error
+
+
+def test_too_many_redirects_fail_with_the_origin_only(server: Server) -> None:
+    server.routes[SECRET_PATH] = (302, {"location": SECRET_PATH}, b"")
+    client = HttpClient(Egress.ANY, max_redirects=2)
+    error = failure(lambda: client.get(server.url(SECRET_PATH)))
+    assert error == f"http://127.0.0.1:{server.port}: more than 2 redirects"
+
+
+def test_a_redirect_from_https_to_http_fails_with_both_origins_only() -> None:
+    request = Request("GET", f"https://api.test{SECRET_PATH}", {}, None)
+    error = failure(lambda: follow_redirect(request, f"http://other.test{SECRET_PATH}", 302))
+    assert error == "https://api.test: redirected to http://other.test, from https to http"
+
+
+def test_a_url_with_a_space_fails_with_the_origin_only_and_no_cause(server: Server) -> None:
+    with pytest.raises(HttpError) as failed:
+        HttpClient(Egress.ANY).get(server.url(f"{SECRET_PATH} more"))
+    assert str(failed.value) == (
+        f"GET http://127.0.0.1:{server.port}: the URL holds a space or a control character"
+    )
+    assert failed.value.__cause__ is None
+    assert failed.value.__suppress_context__
+
+
+def test_a_port_out_of_range_fails_with_the_host_only() -> None:
+    error = failure(lambda: HttpClient(Egress.ANY).get(f"http://api.test:99999{SECRET_PATH}"))
+    assert error.startswith("api.test: ")
+    assert "s3cr3t" not in error
+
+
+def test_a_scheme_other_than_http_fails_with_the_scheme_only() -> None:
+    error = failure(lambda: HttpClient(Egress.ANY).get(f"ftp://api.test{SECRET_PATH}"))
+    assert error == "ftp: an http or https URL is expected"
+
+
+@pytest.mark.parametrize(
+    ("url", "message"),
+    [
+        (f"http://{SECRET_PATH}", "the URL has no host"),
+        (f"http://[s3cr3t{SECRET_PATH}", "not a URL"),
+    ],
+)
+def test_a_url_without_a_host_or_not_a_url_fails_without_any_of_it(url: str, message: str) -> None:
+    assert failure(lambda: HttpClient(Egress.ANY).get(url)) == message
+
+
+def _refused(_address: IpAddress, _port: int, _timeout: float) -> socket.socket:
+    raise ConnectionRefusedError("refused")
+
+
+def _to_tls(server: Server) -> Callable[[], object]:
+    server.routes[SECRET_PATH] = (200, {}, b"plain")
+    client = HttpClient(Egress.ANY, resolve=resolver({"api.test": ["127.0.0.1"]}))
+    return lambda: client.get(f"https://api.test:{server.port}{SECRET_PATH}")
+
+
+def _over_limit(server: Server) -> Callable[[], object]:
+    server.routes[SECRET_PATH] = (200, {}, b"x" * 20)
+    return lambda: HttpClient(Egress.ANY, max_body=10).get(server.url(SECRET_PATH))
+
+
+def _not_json(server: Server) -> Callable[[], object]:
+    server.routes[SECRET_PATH] = (200, {}, b"hello")
+    return lambda: HttpClient(Egress.ANY).get(server.url(SECRET_PATH)).json()
+
+
+def _redirect_loop(server: Server) -> Callable[[], object]:
+    server.routes[SECRET_PATH] = (302, {"location": SECRET_PATH}, b"")
+    return lambda: HttpClient(Egress.ANY, max_redirects=1).get(server.url(SECRET_PATH))
+
+
+def _to_http(server: Server) -> Callable[[], object]:
+    request = Request("GET", f"https://api.test{SECRET_PATH}", {}, None)
+    return lambda: follow_redirect(request, server.url(SECRET_PATH), 302)
+
+
+def _redirect_to(location: str) -> Callable[[Server], Callable[[], object]]:
+    request = Request("GET", f"https://api.test{SECRET_PATH}", {}, None)
+    return lambda _server: lambda: follow_redirect(request, location, 302)
+
+
+def _get(client: HttpClient, url: str) -> Callable[[Server], Callable[[], object]]:
+    return lambda _server: lambda: client.get(url)
+
+
+#: Every way the client fails, each with a secret in the path and the query.
+FAILURES: dict[str, Callable[[Server], Callable[[], object]]] = {
+    "no address": _get(
+        HttpClient(Egress.ANY, resolve=resolver({})), f"http://api.test{SECRET_PATH}"
+    ),
+    "no connection": _get(
+        HttpClient(Egress.ANY, resolve=resolver({"api.test": ["127.0.0.1"]}), connect=_refused),
+        f"http://api.test{SECRET_PATH}",
+    ),
+    "TLS": _to_tls,
+    "over the limit": _over_limit,
+    "not JSON": _not_json,
+    "too many redirects": _redirect_loop,
+    "https to http": _to_http,
+    "redirect to a port out of range": _redirect_to(f"http://other.test:99999{SECRET_PATH}"),
+    "redirect to a port not a number": _redirect_to(f"http://other.test:abc{SECRET_PATH}"),
+    "port out of range": _get(HttpClient(Egress.ANY), f"http://api.test:99999{SECRET_PATH}"),
+    "not http": _get(HttpClient(Egress.ANY), f"ftp://api.test{SECRET_PATH}"),
+    "no host": _get(HttpClient(Egress.ANY), f"http://{SECRET_PATH}"),
+    "not a URL": _get(HttpClient(Egress.ANY), f"http://[s3cr3t{SECRET_PATH}"),
+    "credentials": _get(HttpClient(Egress.ANY), f"http://user:pass@api.test{SECRET_PATH}"),
+    "not an allowed host": _get(
+        HttpClient(Egress.ANY, AllowedHosts.parse("other.test")), f"http://api.test{SECRET_PATH}"
+    ),
+    "not a public address": _get(
+        HttpClient(Egress.PUBLIC, resolve=resolver({"api.test": ["10.0.0.5"]})),
+        f"http://api.test{SECRET_PATH}",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", FAILURES)
+def test_no_failure_of_the_client_shows_the_path_or_the_query(name: str, server: Server) -> None:
+    request = FAILURES[name](server)
+    with pytest.raises(ActionError) as failed:
+        request()
+    assert "s3cr3t" not in str(failed.value)

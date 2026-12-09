@@ -1,11 +1,27 @@
 /** The HTTP client and its guard against SSRF on a shared worker. */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { createServer as createTcpServer } from "node:net";
+import { createServer as createTcpServer, type Server as NetServer, type Socket } from "node:net";
 
-import { AllowedHosts, Egress, EgressError, HttpClient, HttpError, isPublic } from "../src/index.ts";
+import { ActionError, AllowedHosts, Egress, EgressError, HttpClient, HttpError, isPublic, Response } from "../src/index.ts";
 import { followRedirect, lookupOf } from "../src/http.ts";
 import { rejects, resolver, Server, toLocal } from "./helpers.ts";
+
+/** A path and a query that carry a secret, as the URL of a webhook does. */
+const SECRET_PATH = "/hooks/s3cr3t?sig=s3cr3t";
+
+/** The message of the `HttpError` that `request` fails with. */
+async function failure(request: Promise<unknown> | (() => unknown)): Promise<string> {
+  try {
+    await (typeof request === "function" ? request() : request);
+  } catch (e) {
+    if (e instanceof HttpError) {
+      return e.message;
+    }
+    throw e;
+  }
+  throw new Error("no HttpError");
+}
 
 describe("public addresses", () => {
   test.each([
@@ -121,16 +137,47 @@ describe("requests", () => {
     expect(server.seen.length).toBe(3);
   });
 
+  test("too many redirects fail with the origin only", async () => {
+    server.routes.set(SECRET_PATH, [302, { location: SECRET_PATH }, ""]);
+    const error = await failure(new HttpClient(Egress.Any, { maxRedirects: 2 }).get(server.url(SECRET_PATH)));
+    expect(error).toBe(`http://127.0.0.1:${String(server.port)}: more than 2 redirects`);
+  });
+
   test("a response over the limit is refused", async () => {
     server.routes.set("/big", [200, {}, "x".repeat(20)]);
     await rejects(new HttpClient(Egress.Any, { maxBody: 10 }).get(server.url("/big")), /over 10 bytes/);
     expect((await new HttpClient(Egress.Any, { maxBody: 20 }).get(server.url("/big"))).text()).toBe("x".repeat(20));
   });
 
+  test("a response over the limit fails with the origin only", async () => {
+    server.routes.set(SECRET_PATH, [200, {}, "x".repeat(20)]);
+    const error = await failure(new HttpClient(Egress.Any, { maxBody: 10 }).get(server.url(SECRET_PATH)));
+    expect(error).toBe(`http://127.0.0.1:${String(server.port)}: the response is over 10 bytes`);
+  });
+
   test("a response that is not JSON says so", async () => {
     server.routes.set("/text", [200, {}, "hello"]);
     const response = await new HttpClient(Egress.Any).get(server.url("/text"));
     expect(() => response.json()).toThrow(/the response is not JSON/);
+  });
+
+  test("a response that is not JSON fails with the origin only", async () => {
+    server.routes.set(SECRET_PATH, [200, {}, "hello"]);
+    const response = await new HttpClient(Egress.Any).get(server.url(SECRET_PATH));
+    const error = await failure(() => response.json());
+    expect(error.startsWith(`http://127.0.0.1:${String(server.port)}: the response is not JSON: `)).toBe(true);
+    expect(error).not.toContain("s3cr3t");
+  });
+
+  test.each([
+    [`http://api.test:8080${SECRET_PATH}`, "http://api.test:8080"],
+    [`https://api.test:443${SECRET_PATH}`, "https://api.test"],
+    [`http://api.test:80${SECRET_PATH}`, "http://api.test"],
+    [`https://api.test:80${SECRET_PATH}`, "https://api.test:80"],
+    [`http://[2001:db8::1]:8080${SECRET_PATH}`, "http://[2001:db8::1]:8080"],
+  ])("the origin of %s shows a port only when it is not the default, IPv6 in brackets", async (url, shown) => {
+    const error = await failure(() => new Response(200, new Map(), new TextEncoder().encode("hello"), url).json());
+    expect(error.startsWith(`${shown}: the response is not JSON: `)).toBe(true);
   });
 
   test("TLS is verified against the name", async () => {
@@ -156,6 +203,18 @@ describe("failures", () => {
     expect(resolved).toEqual([]);
   });
 
+  test("a scheme other than http fails with the scheme only", async () => {
+    const error = await failure(new HttpClient(Egress.Any).get(`ftp://api.test${SECRET_PATH}`));
+    expect(error).toBe("ftp: an http or https URL is expected");
+  });
+
+  test.each([`http://api.test:99999${SECRET_PATH}`, `http://[s3cr3t${SECRET_PATH}`])(
+    "%s, not a URL, fails without any of it",
+    async (url) => {
+      expect(await failure(new HttpClient(Egress.Any).get(url))).toBe("not a URL");
+    },
+  );
+
   test("a name without address fails with its name", async () => {
     await rejects(new HttpClient(Egress.Any, { resolve: resolver({}) }).get("http://nowhere.test/"), 
       /resolves to no address/,
@@ -163,13 +222,15 @@ describe("failures", () => {
     await rejects(new HttpClient(Egress.Any).get("http://nowhere.invalid/"), /the name does not resolve/);
   });
 
-  test("a server closing without answer is an HTTP error", async () => {
+  test("a server closing without answer fails with the method and the origin only", async () => {
     const tcp = createTcpServer((socket) => socket.destroy());
     await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
     const address = tcp.address();
     const port = typeof address === "object" && address !== null ? address.port : 0;
-    await rejects(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`), /GET http:\/\/127\.0\.0\.1/);
+    const error = await failure(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}${SECRET_PATH}`));
     tcp.close();
+    expect(error.startsWith(`GET http://127.0.0.1:${String(port)}: `)).toBe(true);
+    expect(error).not.toContain("s3cr3t");
   });
 
   test("a server that does not answer in time is an HTTP error", async () => {
@@ -181,6 +242,17 @@ describe("failures", () => {
       /no answer within 100 ms/,
     );
     tcp.close();
+  });
+
+  test("a server that does not answer in time fails with the method and the origin only", async () => {
+    const tcp = createTcpServer(() => undefined);
+    await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+    const address = tcp.address();
+    const port = typeof address === "object" && address !== null ? address.port : 0;
+    const client = new HttpClient(Egress.Any, { timeout: 100 });
+    const error = await failure(client.get(`http://127.0.0.1:${String(port)}${SECRET_PATH}`));
+    tcp.close();
+    expect(error).toBe(`GET http://127.0.0.1:${String(port)}: no answer within 100 ms`);
   });
 
   test("a server that stops in the middle of its answer is an HTTP error", async () => {
@@ -202,6 +274,12 @@ describe("redirects", () => {
     const request = { method: "GET", url: "https://api.test/a", headers: {}, body: undefined };
     expect(() => followRedirect(request, "http://api.test/b", 302)).toThrow(/from https to http/);
     expect(followRedirect(request, "/b", 301).url).toBe("https://api.test/b");
+  });
+
+  test("from https to http fails with both origins only", async () => {
+    const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
+    const error = await failure(() => followRedirect(request, `http://other.test${SECRET_PATH}`, 302));
+    expect(error).toBe("https://api.test: redirected to http://other.test, from https to http");
   });
 
   test("a head redirected by 303 stays a head", () => {
@@ -226,5 +304,96 @@ describe("lookup", () => {
     lookupOf("api.test", [])("api.test", {}, record);
     expect(answers.slice(0, 2)).toEqual([[null, checked], [null, "1.1.1.1", 4]]);
     expect(answers[2]?.[0]).toEqual(new Error("api.test: no address"));
+  });
+});
+
+/** A TCP server on this machine that `serve` handles, and its port. */
+async function tcpServer(serve: (socket: Socket) => void): Promise<[NetServer, number]> {
+  const tcp = createTcpServer(serve);
+  await new Promise<void>((resolve) => tcp.listen(0, "127.0.0.1", resolve));
+  const address = tcp.address();
+  return [tcp, typeof address === "object" && address !== null ? address.port : 0];
+}
+
+describe("errors", () => {
+  let server: Server;
+  const closing: NetServer[] = [];
+  beforeEach(async () => {
+    server = await Server.start();
+  });
+  afterEach(async () => {
+    closing.splice(0).forEach((tcp) => tcp.close());
+    await server.stop();
+  });
+
+  const secretUrl = (host: string): string => `http://${host}${SECRET_PATH}`;
+  const local = async (serve: (socket: Socket) => void): Promise<string> => {
+    const [tcp, port] = await tcpServer(serve);
+    closing.push(tcp);
+    return secretUrl(`127.0.0.1:${String(port)}`);
+  };
+
+  /** Every way the client fails, each with a secret in the path and the query. */
+  const failures: Record<string, () => Promise<unknown>> = {
+    "no address": async () => new HttpClient(Egress.Any, { resolve: resolver({}) }).get(secretUrl("api.test")),
+    "no connection": async () => {
+      const url = await local((socket) => socket.destroy());
+      closing.splice(0).forEach((tcp) => tcp.close());
+      return new HttpClient(Egress.Any).get(url);
+    },
+    TLS: async () => {
+      server.routes.set(SECRET_PATH, [200, {}, "plain"]);
+      const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+      return client.get(`https://api.test:${String(server.port)}${SECRET_PATH}`);
+    },
+    "closed without answer": async () => new HttpClient(Egress.Any).get(await local((socket) => socket.destroy())),
+    "no answer in time": async () => new HttpClient(Egress.Any, { timeout: 50 }).get(await local(() => undefined)),
+    "over the limit": async () => {
+      server.routes.set(SECRET_PATH, [200, {}, "x".repeat(20)]);
+      return new HttpClient(Egress.Any, { maxBody: 10 }).get(server.url(SECRET_PATH));
+    },
+    "not JSON": async () => {
+      server.routes.set(SECRET_PATH, [200, {}, "hello"]);
+      return (await new HttpClient(Egress.Any).get(server.url(SECRET_PATH))).json();
+    },
+    "too many redirects": async () => {
+      server.routes.set(SECRET_PATH, [302, { location: SECRET_PATH }, ""]);
+      return new HttpClient(Egress.Any, { maxRedirects: 1 }).get(server.url(SECRET_PATH));
+    },
+    "https to http": async () => {
+      const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
+      return Promise.resolve(followRedirect(request, server.url(SECRET_PATH), 302));
+    },
+    "redirect to a port out of range": async () => {
+      const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
+      return Promise.resolve(followRedirect(request, `http://other.test:99999${SECRET_PATH}`, 302));
+    },
+    "redirect to a port not a number": async () => {
+      const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
+      return Promise.resolve(followRedirect(request, `http://other.test:abc${SECRET_PATH}`, 302));
+    },
+    "not http": async () => new HttpClient(Egress.Any).get(`ftp://api.test${SECRET_PATH}`),
+    "not a URL": async () => new HttpClient(Egress.Any).get(`http://[s3cr3t${SECRET_PATH}`),
+    credentials: async () => new HttpClient(Egress.Any).get(secretUrl("user:pass@api.test")),
+    "not an allowed host": async () =>
+      new HttpClient(Egress.Any, { allowed: AllowedHosts.parse("other.test") }).get(secretUrl("api.test")),
+    "not a public address": async () =>
+      new HttpClient(Egress.Public, { resolve: resolver({ "api.test": ["10.0.0.5"] }) }).get(secretUrl("api.test")),
+  };
+
+  test.each(Object.keys(failures))("no failure of the client shows the path or the query: %s", async (name) => {
+    let message: string | undefined = undefined;
+    let shown = "";
+    try {
+      await failures[name]?.();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ActionError);
+      message = e instanceof Error ? e.message : undefined;
+      // A log writes the error with its causes.
+      shown = Bun.inspect(e);
+    }
+    expect(message).toBeDefined();
+    expect(message).not.toContain("s3cr3t");
+    expect(shown).not.toContain("s3cr3t");
   });
 });

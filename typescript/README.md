@@ -94,6 +94,7 @@ On a worker started with `--egress public` (a machine that runs the steps of sev
 - Each redirect is checked the same way. A redirect never goes from https to http, and credentials (`Authorization`, `Cookie`) go to the same origin only.
 - TLS is verified against the name in the URL. `caFile` trusts the CA of a server instead of the system's. There is no option to skip verification.
 - Each request has a timeout (30 s), a response limit (10 MiB) and at most 5 redirects. No proxy is used. Credentials in the URL are refused: pass them in a header.
+- A failure is an `HttpError` that shows the origin of the URL only (`https://api.example.com`), never its path nor its query: they can carry a secret, such as the token of a webhook.
 
 The guard is a defence in depth with a clear message. The network rules of the worker are what forbids those addresses.
 

@@ -90,7 +90,7 @@ export class Response {
     try {
       return parse(this.text());
     } catch (e) {
-      throw new HttpError(`${this.url}: the response is not JSON: ${String(e)}`, { cause: e });
+      throw new HttpError(`${new URL(this.url).origin}: the response is not JSON: ${String(e)}`, { cause: e });
     }
   }
 }
@@ -184,7 +184,7 @@ export class HttpClient {
       }
       current = followRedirect(current, location, response.status);
     }
-    throw new HttpError(`${url}: more than ${String(this.maxRedirects)} redirects`);
+    throw new HttpError(`${new URL(url).origin}: more than ${String(this.maxRedirects)} redirects`);
   }
 
   private async send(request: Request): Promise<Response> {
@@ -209,12 +209,12 @@ export class HttpClient {
       let silence: ReturnType<typeof setTimeout> | undefined;
       const fail = (e: unknown): void => {
         clearTimeout(silence);
-        reject(e instanceof HttpError ? e : new HttpError(`${request.method} ${request.url}: ${String(e)}`, { cause: e }));
+        reject(e instanceof HttpError ? e : new HttpError(`${request.method} ${target.origin}: ${String(e)}`, { cause: e }));
       };
       const heard = (): void => {
         clearTimeout(silence);
         silence = setTimeout(() => {
-          fail(new HttpError(`${request.method} ${request.url}: no answer within ${String(this.timeout)} ms`));
+          fail(new HttpError(`${request.method} ${target.origin}: no answer within ${String(this.timeout)} ms`));
           sent.destroy();
         }, this.timeout);
       };
@@ -238,7 +238,7 @@ export class HttpClient {
             heard();
             size += chunk.length;
             if (size > this.maxBody) {
-              answer.destroy(new HttpError(`${request.url}: the response is over ${String(this.maxBody)} bytes`));
+              answer.destroy(new HttpError(`${target.origin}: the response is over ${String(this.maxBody)} bytes`));
               return;
             }
             chunks.push(chunk);
@@ -281,18 +281,19 @@ function headersOf(received: http.IncomingHttpHeaders): ReadonlyMap<string, stri
 }
 
 /**
- * `url` parsed, when it is an absolute http(s) URL without credentials. The
- * URL parser refuses an http(s) URL without a host.
+ * `url` parsed, against `base` when it is relative, when it is an http(s) URL
+ * without credentials. The URL parser refuses an http(s) URL without a host.
  */
-function parseTarget(url: string): URL {
+function parseTarget(url: string, base?: string): URL {
   let target: URL;
   try {
-    target = new URL(url);
-  } catch (e) {
-    throw new HttpError(`${url}: not a URL`, { cause: e });
+    target = new URL(url, base);
+  } catch {
+    // Its error holds the whole URL, with its path and its query.
+    throw new HttpError("not a URL");
   }
   if (target.protocol !== "http:" && target.protocol !== "https:") {
-    throw new HttpError(`${url}: an http or https URL is expected`);
+    throw new HttpError(`${target.protocol.slice(0, -1)}: an http or https URL is expected`);
   }
   if (target.username !== "" || target.password !== "") {
     throw new HttpError(`${target.hostname}: credentials in the URL: pass them in a header`);
@@ -312,9 +313,9 @@ function defaultPort(target: URL): number {
  */
 export function followRedirect(current: Request, location: string, status: number): Request {
   const before = parseTarget(current.url);
-  const target = parseTarget(new URL(location, current.url).href);
+  const target = parseTarget(location, current.url);
   if (before.protocol === "https:" && target.protocol !== "https:") {
-    throw new HttpError(`${current.url}: redirected to ${target.href}, from https to http`);
+    throw new HttpError(`${before.origin}: redirected to ${target.origin}, from https to http`);
   }
   let { method, body } = current;
   let headers = Object.entries(current.headers);

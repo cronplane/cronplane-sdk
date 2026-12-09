@@ -163,7 +163,7 @@ describe("the HTTP client", () => {
     expect((await client.get(server.url("/item"))).text()).toBe("ok");
     await rejects(client.get(server.url("/item", "127.0.0.2")), EgressError);
     // The list lets the address through: the failure is of the connection (the server listens on IPv4 only).
-    await rejects(client.get(server.url("/item", "[0:0::1]")), /^GET http:\/\/\[0:0::1\]:\d+\/item: /);
+    await rejects(client.get(server.url("/item", "[0:0::1]")), /^GET http:\/\/\[::1\]:\d+: /);
   });
 });
 
