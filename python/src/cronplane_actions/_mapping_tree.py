@@ -188,7 +188,8 @@ class Rule:
     var: str | None = None
     add_months: int | None = None
     default: Constant | None = None
-    table: Mapping[str, Constant] | None = None
+    #: Left out of the hash, as a dict has none; equality still compares it.
+    table: Mapping[str, Constant] | None = field(default=None, hash=False)
     unmatched: Constant | None = None
     #: A template, cut into text and `{column}` parts.
     template: tuple[Part, ...] | None = None

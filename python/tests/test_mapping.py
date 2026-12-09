@@ -328,6 +328,11 @@ def test_a_leaf_gives_its_value_for_a_record(case: dict[str, JsonValue]) -> None
         assert isinstance(value, Rejected)
 
 
+def test_a_leaf_with_a_table_is_a_key_of_a_dict() -> None:
+    leaf = _leaf(_checked({"root": {"code": {"value": "A", "table": {"A": "x"}}}}), "root/code")
+    assert {leaf: "kept"}[leaf] == "kept"
+
+
 @pytest.mark.parametrize("case", _CONSTANTS, ids=_case_id)
 def test_a_leaf_tells_the_values_it_writes_without_a_record(case: dict[str, JsonValue]) -> None:
     leaf = _leaf(_parse(case), str(case["leaf"]))
