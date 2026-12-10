@@ -53,10 +53,11 @@ export class DocumentMapping {
     if (!isObject(value)) {
       throw new DocumentMappingError([new MappingProblem("", "version")]);
     }
-    const files = value["files"];
-    const splitBy = isObject(files ?? null) ? (files as Record<string, JsonValue>)["split_by"] : undefined;
-    const split = isObject(splitBy ?? null) ? (splitBy as Record<string, JsonValue>)["from"] : undefined;
-    const splitColumn = isObject(splitBy ?? null) ? (splitBy as Record<string, JsonValue>)["column"] : undefined;
+    const files = value["files"] ?? null;
+    const splitBy = isObject(files) ? files["split_by"] : undefined;
+    const splitFields = splitBy !== undefined && isObject(splitBy) ? splitBy : null;
+    const split = splitFields?.["from"];
+    const splitColumn = splitFields?.["column"];
     const names = new Set(Object.keys(context.variables));
     if (splitBy !== undefined) {
       names.add("split");
@@ -86,10 +87,11 @@ export class DocumentMapping {
     if (check.found.length > 0) {
       throw new DocumentMappingError(check.found);
     }
-    const name = isObject(files ?? null) ? (files as Record<string, JsonValue>)["name"] : undefined;
+    const name = isObject(files) ? files["name"] : undefined;
     return new DocumentMapping(
       { ...context.variables },
       context.timezone,
+      // check.document finds a problem in anything but an object.
       check.build("", [], document as Record<string, JsonValue>),
       typeof split === "string" && typeof splitColumn === "string" ? [split, splitColumn] : null,
       typeof name === "string" ? name : null,

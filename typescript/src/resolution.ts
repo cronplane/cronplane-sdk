@@ -127,6 +127,11 @@ const BROKEN_SINCE =
   " WHERE d.seq > ? AND r.node = ? AND e.state = ?" +
   " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target AND t.key = r.key AND t.state = ?) ORDER BY r.rowid";
 
+/** A record that `records` keeps: the JSON text of an object, written by `load`. */
+function readRecord(text: string): Json {
+  return JSON.parse(text) as Json;
+}
+
 /** A kept record whose parent is not kept; `lost` when a record of that key was rejected. */
 interface Orphan {
   n: number;
@@ -269,7 +274,7 @@ export class Resolution implements Disposable {
       )
       .iterate();
     for (const row of rows) {
-      const record = JSON.parse(row.record) as Json;
+      const record = readRecord(row.record);
       const columns = keys.get(row.node) ?? null;
       const key = columns === null ? null : Object.fromEntries(columns.map((column) => [column, field(record, column)]));
       yield { stream: row.stream, record, key, reason: row.reason };
@@ -389,6 +394,7 @@ export class Resolution implements Disposable {
         }
       }
       for (const { n, leaf, target, key } of this.broken(node, this.since(node, "references"))) {
+        // A key of `refs` is the JSON text of an array: `[value]`.
         const [value] = JSON.parse(key) as JsonValue[];
         this.leaveOut(node, n, `${leaf}: ${typeof value === "string" ? quoted(value) : asText(value ?? null)} is not a key of ${target}`);
         dropped = true;
@@ -533,7 +539,7 @@ export class Resolution implements Disposable {
             .iterate(file.index, node.stream, node.path, JSON.stringify(values(record, owner.key)))
         : this.db.query<{ record: string }, [string, number, string]>(TOP).iterate(node.stream, file.index, node.path);
     for (const row of rows) {
-      yield this.element(node, JSON.parse(row.record) as Json, node, file);
+      yield this.element(node, readRecord(row.record), node, file);
     }
   }
 
@@ -557,7 +563,7 @@ export class Resolution implements Disposable {
       .query<{ n: number; record: string }, [string]>("SELECT n, record FROM records WHERE stream = ? ORDER BY n")
       .iterate(stream);
     for (const row of rows) {
-      yield [row.n, JSON.parse(row.record) as Json];
+      yield [row.n, readRecord(row.record)];
     }
   }
 }
