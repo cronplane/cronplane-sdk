@@ -12,7 +12,8 @@
     "check": "tsc --noEmit && eslint . && bun test --coverage && bun audit --ignore=GHSA-fc5q-39xc-vjpf"
   },
   "overrides": {
-    "minimatch": "^11.0.8"
+    "cross-spawn": "^7.1.2",
+    "minimatch": "^11.0.12"
   },
   "devDependencies": {
     "@types/bun": "^1.4.4",
