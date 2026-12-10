@@ -101,7 +101,45 @@ const SCHEMA = [
   "CREATE TABLE rejections (stream TEXT, n INTEGER, node TEXT, reason TEXT, PRIMARY KEY (stream, n))",
   "CREATE TABLE written (file INTEGER, node TEXT, n INTEGER, wave INTEGER, PRIMARY KEY (file, node, n))",
   "CREATE INDEX written_wave ON written (file, node, wave, n)",
+  // The keys of the records left out, in order: a check reads only those left out since it last ran.
+  "CREATE TABLE dropped (seq INTEGER PRIMARY KEY, node TEXT, key TEXT)",
+  "CREATE INDEX dropped_node ON dropped (node, seq)",
 ];
+
+// A check reads every record once, then only those under, or referencing, a record
+// left out since it last ran: `CROSS JOIN` starts from `dropped`, so a chain of
+// references left out one by one costs its length, not its square.
+const ORPHANS =
+  "SELECT c.n AS n, EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent) AS lost" +
+  " FROM entries c WHERE c.node = ? AND c.state = ?" +
+  " AND NOT EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent AND p.state = ?) ORDER BY c.n";
+const ORPHANS_SINCE =
+  "SELECT DISTINCT c.n AS n, EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent) AS lost" +
+  " FROM dropped d CROSS JOIN entries c ON d.node = ? AND d.seq > ? AND c.parent = d.key WHERE c.node = ? AND c.state = ?" +
+  " AND NOT EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent AND p.state = ?) ORDER BY c.n";
+const BROKEN =
+  "SELECT r.n AS n, r.leaf AS leaf, r.target AS target, r.key AS key FROM refs r" +
+  " JOIN entries e ON e.node = r.node AND e.n = r.n WHERE r.node = ? AND e.state = ?" +
+  " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target AND t.key = r.key AND t.state = ?) ORDER BY r.rowid";
+const BROKEN_SINCE =
+  "SELECT DISTINCT r.rowid AS id, r.n AS n, r.leaf AS leaf, r.target AS target, r.key AS key FROM dropped d" +
+  " CROSS JOIN refs r ON r.target = d.node AND r.key = d.key CROSS JOIN entries e ON e.node = r.node AND e.n = r.n" +
+  " WHERE d.seq > ? AND r.node = ? AND e.state = ?" +
+  " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target AND t.key = r.key AND t.state = ?) ORDER BY r.rowid";
+
+/** A kept record whose parent is not kept; `lost` when a record of that key was rejected. */
+interface Orphan {
+  n: number;
+  lost: number;
+}
+
+/** A reference of a kept record to a key no record keeps. */
+interface Broken {
+  n: number;
+  leaf: string;
+  target: string;
+  key: string;
+}
 
 // The queries below start from the records a file writes (`written`), then follow
 // an index: their cost follows the size of the file, not of the streams. Each
@@ -158,6 +196,8 @@ export class Resolution implements Disposable {
   private readonly nodes: readonly Repeated[];
   private readonly referrers: ReadonlyMap<string, readonly string[]>;
   private planned = false;
+  /** For each check of a node, the last record left out it has read. */
+  private readonly checked = new Map<string, number>();
 
   constructor(
     private readonly mapping: DocumentMapping,
@@ -343,26 +383,12 @@ export class Resolution implements Disposable {
     let dropped = false;
     for (const { node, owner } of this.nodes) {
       if (owner !== null) {
-        const orphans = this.db
-          .query<{ n: number; lost: number }, [string, string, number, string, number]>(
-            "SELECT c.n AS n, EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent) AS lost" +
-              " FROM entries c WHERE c.node = ? AND c.state = ?" +
-              " AND NOT EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent AND p.state = ?)",
-          )
-          .all(owner.path, node.path, State.Kept, owner.path, State.Kept);
-        for (const { n, lost } of orphans) {
+        for (const { n, lost } of this.orphans(node, owner, this.since(node, "parent"))) {
           this.leaveOut(node, n, `${node.path}: its parent is ${lost ? "rejected" : "not found"}`);
           dropped = true;
         }
       }
-      const broken = this.db
-        .query<{ n: number; leaf: string; target: string; key: string }, [string, number, number]>(
-          "SELECT r.n AS n, r.leaf AS leaf, r.target AS target, r.key AS key FROM refs r JOIN entries e" +
-            " ON e.node = r.node AND e.n = r.n WHERE r.node = ? AND e.state = ?" +
-            " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target AND t.key = r.key AND t.state = ?)",
-        )
-        .all(node.path, State.Kept, State.Kept);
-      for (const { n, leaf, target, key } of broken) {
+      for (const { n, leaf, target, key } of this.broken(node, this.since(node, "references"))) {
         const [value] = JSON.parse(key) as JsonValue[];
         this.leaveOut(node, n, `${leaf}: ${typeof value === "string" ? quoted(value) : asText(value ?? null)} is not a key of ${target}`);
         dropped = true;
@@ -371,8 +397,34 @@ export class Resolution implements Disposable {
     return dropped;
   }
 
+  /** The last record left out that `check` of `node` has read, `null` the first time; marks every record left out so far as read. */
+  private since(node: MappingNode, check: string): number | null {
+    const last = this.db.query<{ last: number }, []>("SELECT COALESCE(MAX(seq), 0) AS last FROM dropped").get()?.last ?? 0;
+    const since = this.checked.get(`${check} ${node.path}`) ?? null;
+    this.checked.set(`${check} ${node.path}`, last);
+    return since;
+  }
+
+  /** The kept records of `node` whose parent is not kept: all of them the first time, then those under a record left out since. */
+  private orphans(node: MappingNode, owner: MappingNode, since: number | null): Orphan[] {
+    const kept = [node.path, State.Kept, owner.path, State.Kept] as const;
+    return since === null
+      ? this.db.query<Orphan, [string, string, number, string, number]>(ORPHANS).all(owner.path, ...kept)
+      : this.db
+          .query<Orphan, [string, string, number, string, number, string, number]>(ORPHANS_SINCE)
+          .all(owner.path, owner.path, since, ...kept);
+  }
+
+  /** The references of the kept records of `node` to a key no record keeps: all of them the first time, then those to a record left out since. */
+  private broken(node: MappingNode, since: number | null): Broken[] {
+    return since === null
+      ? this.db.query<Broken, [string, number, number]>(BROKEN).all(node.path, State.Kept, State.Kept)
+      : this.db.query<Broken, [number, string, number, number]>(BROKEN_SINCE).all(since, node.path, State.Kept, State.Kept);
+  }
+
   private leaveOut(node: MappingNode, n: number, reason: string): void {
     this.db.run("UPDATE entries SET state = ? WHERE node = ? AND n = ?", [State.LeftOut, node.path, n]);
+    this.db.run("INSERT INTO dropped (node, key) SELECT node, key FROM entries WHERE node = ? AND n = ? AND key IS NOT NULL", [node.path, n]);
     this.reject(node.stream ?? "", n, node, reason);
   }
 

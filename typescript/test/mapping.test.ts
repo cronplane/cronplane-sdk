@@ -417,6 +417,27 @@ function leftOut(
 }
 
 describe("a record left out", () => {
+  test("in a chain of references leaves out every record under it", () => {
+    const found = leftOut(
+      {
+        rows: {
+          r: {
+            from: "rows",
+            key: ["id"],
+            "@next": { column: "next", references: "r" },
+            line: { from: "lines", parent: { r: "row" }, "@n": { column: "n" } },
+          },
+        },
+      },
+      { rows: [{ id: 1, next: 2 }, { id: 2, next: 3 }], lines: [{ row: 1, n: "a" }] },
+    );
+    expect(found).toEqual([
+      ["lines", { row: 1, n: "a" }, null, "rows/r/line: its parent is rejected"],
+      ["rows", { id: 1, next: 2 }, { id: 1 }, "rows/r/@next: 2 is not a key of rows/r"],
+      ["rows", { id: 2, next: 3 }, { id: 2 }, "rows/r/@next: 3 is not a key of rows/r"],
+    ]);
+  });
+
   test("has its key and its reason", () => {
     const order = { client: "C1", day: "2026-01-01", kind: "A" };
     const found = leftOut(

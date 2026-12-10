@@ -585,6 +585,34 @@ def test_each_record_left_out_has_its_key_and_reason(tmp_path: Path) -> None:
     )
 
 
+def test_a_chain_of_references_left_out_leaves_out_every_record_under_it(tmp_path: Path) -> None:
+    left_out = _left_out(
+        tmp_path,
+        {
+            "rows": {
+                "r": {
+                    "from": "rows",
+                    "key": ["id"],
+                    "@next": {"column": "next", "references": "r"},
+                    "line": {"from": "lines", "parent": {"r": "row"}, "@n": {"column": "n"}},
+                }
+            }
+        },
+        {
+            "rows": [{"id": 1, "next": 2}, {"id": 2, "next": 3}],
+            "lines": [{"row": 1, "n": "a"}],
+        },
+    )
+    assert left_out == sorted(
+        [
+            ("rows", {"id": 1, "next": 2}, {"id": 1}, "rows/r/@next: 2 is not a key of rows/r"),
+            ("rows", {"id": 2, "next": 3}, {"id": 2}, "rows/r/@next: 3 is not a key of rows/r"),
+            ("lines", {"row": 1, "n": "a"}, None, "rows/r/line: its parent is rejected"),
+        ],
+        key=json.dumps,
+    )
+
+
 def test_the_reasons_of_a_split_value_and_of_a_value_the_target_needs(tmp_path: Path) -> None:
     left_out = _left_out(
         tmp_path,

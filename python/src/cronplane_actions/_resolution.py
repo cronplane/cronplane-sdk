@@ -115,6 +115,42 @@ _SCHEMA: Final = (
     "CREATE TABLE written (file INTEGER, node TEXT, n INTEGER, wave INTEGER,"
     " PRIMARY KEY (file, node, n))",
     "CREATE INDEX written_wave ON written (file, node, wave, n)",
+    # The keys of the records left out, in order: a check reads only those
+    # left out since it last ran.
+    "CREATE TABLE dropped (seq INTEGER PRIMARY KEY, node TEXT, key TEXT)",
+    "CREATE INDEX dropped_node ON dropped (node, seq)",
+)
+
+
+# A check reads every record once, then only those under, or referencing, a
+# record left out since it last ran: `CROSS JOIN` starts from `dropped`, so a
+# chain of references left out one by one costs its length, not its square.
+_ORPHANS: Final = (
+    "SELECT c.n, EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent)"
+    " FROM entries c WHERE c.node = ? AND c.state = ?"
+    " AND NOT EXISTS (SELECT 1 FROM entries p WHERE p.node = ? AND p.key = c.parent"
+    " AND p.state = ?) ORDER BY c.n"
+)
+_ORPHANS_SINCE: Final = (
+    "SELECT DISTINCT c.n, EXISTS (SELECT 1 FROM entries p WHERE p.node = ?"
+    " AND p.key = c.parent) FROM dropped d CROSS JOIN entries c"
+    " ON d.node = ? AND d.seq > ? AND c.parent = d.key WHERE c.node = ?"
+    " AND c.state = ? AND NOT EXISTS (SELECT 1 FROM entries p WHERE p.node = ?"
+    " AND p.key = c.parent AND p.state = ?) ORDER BY c.n"
+)
+_BROKEN: Final = (
+    "SELECT r.n, r.leaf, r.target, r.key FROM refs r"
+    " JOIN entries e ON e.node = r.node AND e.n = r.n WHERE r.node = ? AND e.state = ?"
+    " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target"
+    " AND t.key = r.key AND t.state = ?) ORDER BY r.rowid"
+)
+_BROKEN_SINCE: Final = (
+    "SELECT DISTINCT r.rowid, r.n, r.leaf, r.target, r.key FROM dropped d"
+    " CROSS JOIN refs r ON r.target = d.node AND r.key = d.key"
+    " CROSS JOIN entries e ON e.node = r.node AND e.n = r.n"
+    " WHERE d.seq > ? AND r.node = ? AND e.state = ?"
+    " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target"
+    " AND t.key = r.key AND t.state = ?) ORDER BY r.rowid"
 )
 
 
@@ -191,6 +227,8 @@ class Resolution:
         for statement in _SCHEMA:
             self._db.execute(statement)
         self._planned = False
+        #: For each check of a node, the last record left out it has read.
+        self._checked: dict[tuple[str, str], int] = {}
 
     def __enter__(self) -> Self:
         return self
@@ -348,34 +386,52 @@ class Resolution:
         dropped = False
         for node, owner in self._nodes:
             if owner is not None:
-                orphans = self._db.execute(
-                    "SELECT c.n, EXISTS (SELECT 1 FROM entries p WHERE p.node = ?"
-                    " AND p.key = c.parent) FROM entries c WHERE c.node = ? AND c.state = ?"
-                    " AND NOT EXISTS (SELECT 1 FROM entries p WHERE p.node = ?"
-                    " AND p.key = c.parent AND p.state = ?)",
-                    (owner.path, node.path, _State.KEPT, owner.path, _State.KEPT),
-                ).fetchall()
-                for n, lost in orphans:
+                for n, lost in self._orphans(node, owner, self._since(node, "parent")):
                     found = "rejected" if lost else "not found"
                     self._leave_out(node, n, f"{node.path}: its parent is {found}")
                     dropped = True
-            broken = self._db.execute(
-                "SELECT r.n, r.leaf, r.target, r.key FROM refs r JOIN entries e"
-                " ON e.node = r.node AND e.n = r.n WHERE r.node = ? AND e.state = ?"
-                " AND NOT EXISTS (SELECT 1 FROM entries t WHERE t.node = r.target"
-                " AND t.key = r.key AND t.state = ?)",
-                (node.path, _State.KEPT, _State.KEPT),
-            ).fetchall()
-            for n, leaf, target, key in broken:
+            for n, leaf, target, key in self._broken(node, self._since(node, "references")):
                 [value] = json.loads(key)
                 self._leave_out(node, n, f"{leaf}: {value!r} is not a key of {target}")
                 dropped = True
         return dropped
 
+    def _since(self, node: MappingNode, check: str) -> int | None:
+        """The last record left out that `check` of `node` has read, `None` the
+        first time; marks every record left out so far as read."""
+        (last,) = self._db.execute("SELECT COALESCE(MAX(seq), 0) FROM dropped").fetchone()
+        since = self._checked.get((node.path, check))
+        self._checked[(node.path, check)] = last
+        return since
+
+    def _orphans(
+        self, node: MappingNode, owner: MappingNode, since: int | None
+    ) -> list[tuple[int, int]]:
+        """The kept records of `node` whose parent is not kept: all of them the
+        first time, then those under a record left out since."""
+        kept = (node.path, _State.KEPT, owner.path, _State.KEPT)
+        if since is None:
+            return self._db.execute(_ORPHANS, (owner.path, *kept)).fetchall()
+        return self._db.execute(_ORPHANS_SINCE, (owner.path, owner.path, since, *kept)).fetchall()
+
+    def _broken(self, node: MappingNode, since: int | None) -> list[tuple[int, str, str, str]]:
+        """The references of the kept records of `node` to a key no record
+        keeps: all of them the first time, then those to a record left out since."""
+        kept = (node.path, _State.KEPT, _State.KEPT)
+        if since is None:
+            return self._db.execute(_BROKEN, kept).fetchall()
+        rows = self._db.execute(_BROKEN_SINCE, (since, *kept))
+        return [(n, leaf, target, key) for _, n, leaf, target, key in rows]
+
     def _leave_out(self, node: MappingNode, n: int, reason: str) -> None:
         self._db.execute(
             "UPDATE entries SET state = ? WHERE node = ? AND n = ?",
             (_State.LEFT_OUT, node.path, n),
+        )
+        self._db.execute(
+            "INSERT INTO dropped (node, key) SELECT node, key FROM entries"
+            " WHERE node = ? AND n = ? AND key IS NOT NULL",
+            (node.path, n),
         )
         self._reject(node.stream or "", n, node, reason)
 
