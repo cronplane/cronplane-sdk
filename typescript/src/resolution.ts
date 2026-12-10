@@ -16,6 +16,7 @@ import {
   field,
   fillVariables,
   Kept,
+  type LeafValue,
   MappingLeaf,
   MappingNode,
   type MappingRun,
@@ -141,6 +142,8 @@ const TOP =
   " WHERE w.file = ? AND w.node = ? ORDER BY w.n";
 
 type Json = Readonly<Record<string, JsonValue>>;
+/** The values of the leaves of a node and of its nodes that are not repeated, for one record. */
+type LeafValues = readonly (readonly [MappingLeaf, LeafValue])[];
 
 /** A repeated node, with the repeated node above it. */
 interface Repeated {
@@ -270,11 +273,13 @@ export class Resolution implements Disposable {
     const stream = node.stream ?? "";
     const entry = this.db.prepare("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)");
     const reference = this.db.prepare("INSERT INTO refs VALUES (?, ?, ?, ?, ?)");
+    const nodeLeaves = [...leaves(node)];
     for (const [n, record] of this.records(stream)) {
-      let reason = fault(node, record, run, this.options.required);
+      const found: LeafValues = nodeLeaves.map((leaf) => [leaf, leaf.value(record, run)] as const);
+      let reason = fault(node, record, found, this.options.required);
       const refuses = this.options.refuses;
       if (reason === null && refuses) {
-        const refused = refuses(node, [...leaves(node)].map((leaf) => [leaf, kept(leaf.value(record, run))] as const));
+        const refused = refuses(node, found.map(([leaf, value]) => [leaf, kept(value)] as const));
         reason = refused === null ? null : `${node.path}: ${refused}`;
       }
       const split = splits ? field(record, splitBy[1]) : null;
@@ -287,14 +292,14 @@ export class Resolution implements Disposable {
         node.key === null ? null : JSON.stringify(values(record, node.key)),
         owner === null ? null : JSON.stringify(values(record, node.parent ?? [])),
         split === null ? null : asText(split),
-        node.key !== null && reason === null ? digest(node, record, run) : null,
+        node.key !== null && reason === null ? digest(found) : null,
         reason === null ? State.Kept : State.LeftOut,
       );
       if (reason !== null) {
         this.reject(stream, n, node, reason);
       }
-      for (const leaf of leaves(node)) {
-        const value = kept(leaf.value(record, run));
+      for (const [leaf, leafValue] of found) {
+        const value = kept(leafValue);
         if (leaf.references !== null && value !== null) {
           reference.run(node.path, n, leaf.path, leaf.references, JSON.stringify([value]));
         }
@@ -521,24 +526,16 @@ function* repeated(node: MappingNode, owner: MappingNode | null): Generator<Repe
  * Why the element of `record` cannot be written; `null` when it can. It reads
  * the leaves of `node` and of its nodes that are not repeated.
  */
-function fault(node: MappingNode, record: Json, run: MappingRun, required: (leaf: MappingLeaf) => boolean): string | null {
+function fault(node: MappingNode, record: Json, found: LeafValues, required: (leaf: MappingLeaf) => boolean): string | null {
   if (node.stream !== null && values(record, node.key ?? []).includes(null)) {
     return `${node.path}: its key is null`;
   }
-  for (const child of node.children) {
-    if (child instanceof MappingLeaf) {
-      const value = child.value(record, run);
-      if (value instanceof Rejected) {
-        return `${child.path}: ${value.reason}`;
-      }
-      if (value.value === null && required(child)) {
-        return `${child.path}: it is null, and the target needs it`;
-      }
-    } else if (child.stream === null) {
-      const reason = fault(child, record, run, required);
-      if (reason !== null) {
-        return reason;
-      }
+  for (const [leaf, value] of found) {
+    if (value instanceof Rejected) {
+      return `${leaf.path}: ${value.reason}`;
+    }
+    if (value.value === null && required(leaf)) {
+      return `${leaf.path}: it is null, and the target needs it`;
     }
   }
   return null;
@@ -571,8 +568,8 @@ function* leaves(node: MappingNode): Generator<MappingLeaf> {
 }
 
 /** A digest of the values the element of `record` writes: two records of one key are one element when they match. */
-function digest(node: MappingNode, record: Json, run: MappingRun): string {
-  const written = [...leaves(node)].map((leaf) => kept(leaf.value(record, run)));
+function digest(found: LeafValues): string {
+  const written = found.map(([, value]) => kept(value));
   return createHash("sha256").update(JSON.stringify(written)).digest("hex");
 }
 

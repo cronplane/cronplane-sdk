@@ -4,6 +4,7 @@ into the files of the document and the records rejected."""
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from datetime import datetime
 from enum import IntEnum
 from pathlib import Path
 from types import TracebackType
-from typing import TYPE_CHECKING, Final, Self
+from typing import TYPE_CHECKING, Final, Self, TypeAlias
 
 from ._errors import ActionError
 from ._json import JsonValue
@@ -37,6 +38,12 @@ if TYPE_CHECKING:
 _UNSAFE: Final = re.compile(r"[^A-Za-z0-9._-]")
 #: The names that are no file of the workdir: the workdir itself, its parent, nothing.
 _NO_FILE: Final = frozenset({".", "..", ""})
+#: The records of a node the plan reads before it writes their rows.
+_BATCH: Final = 1000
+#: A row of `entries`: node, n, key, parent, split, digest, state.
+_Entry: TypeAlias = tuple[str, int, str | None, str | None, str | None, bytes | None, int]
+#: A row of `refs`: node, n, leaf, target, key.
+_Ref: TypeAlias = tuple[str, int, str, str, str]
 
 
 #: The longest file name, in UTF-8 bytes: what most file systems take.
@@ -275,37 +282,44 @@ class Resolution:
         split_by = self._mapping.split_by
         splits = split_by is not None and owner is None and node.stream == split_by[0]
         stream = node.stream or ""
-        for n, record in self._records(stream):
-            reason = _fault(node, record, run, self._required)
-            if reason is None and self._refuses is not None:
-                values = tuple((leaf, _kept(leaf.value(record, run))) for leaf in _leaves(node))
-                refused = self._refuses(node, values)
-                reason = f"{node.path}: {refused}" if refused is not None else None
-            split = record.get(split_by[1]) if split_by is not None and splits else None
-            if reason is None and splits and split is None:
-                reason = f"{node.path}: its split value {split_by[1] if split_by else ''} is null"
-            state = _State.KEPT if reason is None else _State.LEFT_OUT
-            self._db.execute(
-                "INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    node.path,
-                    n,
-                    _join(_values(record, node.key)) if node.key else None,
-                    _join(_values(record, node.parent or ())) if owner else None,
-                    as_text(split) if split is not None else None,
-                    _digest(node, record, run) if node.key and reason is None else None,
-                    state,
-                ),
-            )
-            if reason is not None:
-                self._reject(stream, n, node, reason)
-            for leaf in _leaves(node):
-                value = _kept(leaf.value(record, run))
-                if leaf.references and value is not None:
-                    self._db.execute(
-                        "INSERT INTO refs VALUES (?, ?, ?, ?, ?)",
-                        (node.path, n, leaf.path, leaf.references, _join((value,))),
+        leaves = tuple(_leaves(node))
+        records = self._records(stream)
+        while batch := list(itertools.islice(records, _BATCH)):
+            entries: list[_Entry] = []
+            refs: list[_Ref] = []
+            for n, record in batch:
+                values = tuple((leaf, leaf.value(record, run)) for leaf in leaves)
+                reason = _fault(node, record, values, self._required)
+                if reason is None and self._refuses is not None:
+                    refused = self._refuses(
+                        node, tuple((leaf, _kept(value)) for leaf, value in values)
                     )
+                    reason = f"{node.path}: {refused}" if refused is not None else None
+                split = record.get(split_by[1]) if split_by is not None and splits else None
+                if reason is None and splits and split is None:
+                    reason = (
+                        f"{node.path}: its split value {split_by[1] if split_by else ''} is null"
+                    )
+                state = _State.KEPT if reason is None else _State.LEFT_OUT
+                entries.append(
+                    (
+                        node.path,
+                        n,
+                        _join(_values(record, node.key)) if node.key else None,
+                        _join(_values(record, node.parent or ())) if owner else None,
+                        as_text(split) if split is not None else None,
+                        _digest(values) if node.key and reason is None else None,
+                        state,
+                    )
+                )
+                if reason is not None:
+                    self._reject(stream, n, node, reason)
+                for leaf, value in values:
+                    kept = _kept(value)
+                    if leaf.references and kept is not None:
+                        refs.append((node.path, n, leaf.path, leaf.references, _join((kept,))))
+            self._db.executemany("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?)", entries)
+            self._db.executemany("INSERT INTO refs VALUES (?, ?, ?, ?, ?)", refs)
 
     def _merge(self, node: MappingNode) -> None:
         """Merges the records of one key that write the first one's values, and
@@ -496,24 +510,19 @@ def _repeated(
 def _fault(
     node: MappingNode,
     record: Mapping[str, JsonValue],
-    run: MappingRun,
+    values: tuple[tuple[MappingLeaf, LeafValue], ...],
     required: Callable[[MappingLeaf], bool],
 ) -> str | None:
-    """Why the element of `record` cannot be written; `None` when it can. It
-    reads the leaves of `node` and of its nodes that are not repeated."""
+    """Why the element of `record` cannot be written; `None` when it can.
+    `values` are those of the leaves of `node` and of its nodes that are not
+    repeated."""
     if node.stream is not None and None in _values(record, node.key or ()):
         return f"{node.path}: its key is null"
-    for child in node.children:
-        if isinstance(child, MappingLeaf):
-            value = child.value(record, run)
-            if isinstance(value, Rejected):
-                return f"{child.path}: {value.reason}"
-            if value.value is None and required(child):
-                return f"{child.path}: it is null, and the target needs it"
-        elif child.stream is None:
-            reason = _fault(child, record, run, required)
-            if reason is not None:
-                return reason
+    for leaf, value in values:
+        if isinstance(value, Rejected):
+            return f"{leaf.path}: {value.reason}"
+        if value.value is None and required(leaf):
+            return f"{leaf.path}: it is null, and the target needs it"
     return None
 
 
@@ -537,22 +546,11 @@ def _leaves(node: MappingNode) -> Iterator[MappingLeaf]:
             yield from _leaves(child)
 
 
-def _digest(node: MappingNode, record: Mapping[str, JsonValue], run: MappingRun) -> bytes:
-    """A digest of the values the element of `record` writes: two records of
-    one key are one element when their digests are equal."""
-    found: list[JsonValue] = []
-    _collect(node, record, run, found)
+def _digest(values: tuple[tuple[MappingLeaf, LeafValue], ...]) -> bytes:
+    """A digest of the values an element writes: two records of one key are
+    one element when their digests are equal."""
+    found = [_kept(value) for _, value in values]
     return hashlib.sha256(json.dumps(found, ensure_ascii=False).encode()).digest()
-
-
-def _collect(
-    node: MappingNode, record: Mapping[str, JsonValue], run: MappingRun, found: list[JsonValue]
-) -> None:
-    for child in node.children:
-        if isinstance(child, MappingLeaf):
-            found.append(_kept(child.value(record, run)))
-        elif child.stream is None:
-            _collect(child, record, run, found)
 
 
 def _file_name(template: str | None, run: MappingRun) -> str | None:

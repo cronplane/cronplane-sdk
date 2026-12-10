@@ -435,6 +435,21 @@ def test_a_record_under_a_rejected_record_says_so(tmp_path: Path) -> None:
     }
 
 
+def test_a_node_of_more_records_than_one_batch_writes_them_all(tmp_path: Path) -> None:
+    mapping = _checked(
+        {"orders": {"order": {"from": "orders", "key": ["id"], "@id": {"column": "id"}}}},
+        orders=["id"],
+    )
+    started = datetime.fromisoformat("2026-12-08T02:00:00Z")
+    with mapping.resolve(workdir=tmp_path, started_at=started, required=lambda _: False) as found:
+        found.load("orders", [{"id": n} for n in range(2500)])
+        [file] = found.files()
+        ids = [
+            _element(order) for root in file.document for group in root.children for order in group
+        ]
+    assert ids == [{"node": "order", "values": {"@id": n}, "children": []} for n in range(2500)]
+
+
 def _split_files(tmp_path: Path, name: str, agencies: list[str]) -> list[str | None]:
     mapping = DocumentMapping.parse(
         {
