@@ -95,6 +95,7 @@ const SCHEMA = [
   // `state` finds the kept record of a key that many merged records share.
   "CREATE INDEX entries_key ON entries (node, key, state, n)",
   "CREATE INDEX entries_parent ON entries (node, parent, n)",
+  "CREATE INDEX entries_split ON entries (node, split, state, n)",
   "CREATE TABLE refs (node TEXT, n INTEGER, leaf TEXT, target TEXT, key TEXT)",
   "CREATE INDEX refs_record ON refs (node, n)",
   "CREATE INDEX refs_target ON refs (target, key)",
