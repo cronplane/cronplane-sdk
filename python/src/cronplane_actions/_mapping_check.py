@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Final, TypeGuard, cast
+from typing import TYPE_CHECKING, Final, TypeGuard
 
 from ._json import JsonValue
 from ._mapping_tree import (
@@ -55,7 +55,7 @@ def _rule_of(leaf: dict[str, JsonValue]) -> Rule:
         column=_text(leaf.get("column")),
         var=_text(leaf.get("var")),
         default=default if _is_constant(default := leaf.get("default")) else None,
-        table=cast("dict[str, Constant]", table) if _is_table(table := leaf.get("table")) else None,
+        table=table if _is_table(table := leaf.get("table")) else None,
         unmatched=other if _is_constant(other := leaf.get("unmatched")) else None,
         add_months=int(months) if _is_whole_number(months := leaf.get("add_months")) else None,
         constant=constant if _is_constant(constant) else None,
@@ -94,7 +94,7 @@ def _is_whole_number(value: JsonValue) -> TypeGuard[int | float]:
     return isinstance(value, int) or (isinstance(value, float) and value.is_integer())
 
 
-def _is_table(value: JsonValue) -> bool:
+def _is_table(value: JsonValue) -> TypeGuard[dict[str, Constant]]:
     return isinstance(value, dict) and bool(value) and all(map(_is_constant, value.values()))
 
 

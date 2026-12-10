@@ -108,6 +108,7 @@ class DocumentMapping:
         check.document(document)
         if check.found:
             raise DocumentMappingError(tuple(check.found))
+        # check.document finds a problem in anything but an object.
         return cls(
             variables=dict(variables),
             timezone=timezone,
