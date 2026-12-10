@@ -150,6 +150,8 @@ class Repeated {
 /** What a mapping is checked against, and the problems found so far. */
 export class Check {
   readonly found: MappingProblem[] = [];
+  /** The same problems, to tell a new one in constant time: past `MAX_NODES`, every sibling left still reports. */
+  private readonly seen = new Set<string>();
   private nodes = 0;
   /** The places of the nodes with `only_referenced` met so far. */
   private readonly onlyReferenced: string[] = [];
@@ -169,7 +171,9 @@ export class Check {
   ) {}
 
   add(at: string, code: MappingCode): void {
-    if (!this.found.some((problem) => problem.at === at && problem.code === code)) {
+    const seen = `${code} ${at}`;
+    if (!this.seen.has(seen)) {
+      this.seen.add(seen);
       this.found.push(new MappingProblem(at, code));
     }
   }

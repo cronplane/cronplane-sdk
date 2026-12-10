@@ -166,6 +166,9 @@ class Check:
     #: The stream `files.split_by` splits; `None` without one.
     split: str | None
     found: list[MappingProblem] = field(default_factory=list[MappingProblem])
+    #: The same problems, to tell a new one in constant time: past `MAX_NODES`,
+    #: every sibling left still reports.
+    seen: set[MappingProblem] = field(default_factory=set[MappingProblem])
     #: The nodes and leaves met so far.
     nodes: int = 0
     #: The places of the nodes with `only_referenced` met so far.
@@ -179,7 +182,8 @@ class Check:
 
     def add(self, at: str, code: MappingCode) -> None:
         problem = MappingProblem(at, code)
-        if problem not in self.found:
+        if problem not in self.seen:
+            self.seen.add(problem)
             self.found.append(problem)
 
     def document(self, document: JsonValue) -> None:
