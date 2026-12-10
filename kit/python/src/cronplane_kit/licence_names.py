@@ -7,9 +7,9 @@ import re
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
 
 from .errors import StepError
+from .json_values import as_array, as_object
 
 WORD = re.compile(r"[^\s()]+")
 SPDX_ID = re.compile(r"[A-Za-z0-9.+-]+")
@@ -35,21 +35,21 @@ def load_names(table: Path) -> dict[str, str]:
 def name_in_sbom(document: object, names: Mapping[str, str]) -> object:
     """An SBOM (SPDX JSON) whose licences named in `names` (lower case name
     to SPDX id) are their SPDX id."""
-    if not isinstance(document, dict):
+    fields = as_object(document)
+    if fields is None:
         return document
-    fields = cast("dict[str, object]", document)
     refs = _refs(fields.get("hasExtractedLicensingInfos"), names)
     named = dict(fields)
-    if isinstance(packages := fields.get("packages"), list):
-        named["packages"] = [_package(p, refs) for p in cast("list[object]", packages)]
+    if isinstance(fields.get("packages"), list):
+        named["packages"] = [_package(p, refs) for p in as_array(fields.get("packages"))]
     return named
 
 
 def _refs(infos: object, names: Mapping[str, str]) -> dict[str, str]:
     """Each `LicenseRef-` of the SBOM whose name is in `names`, and its id."""
     refs: dict[str, str] = {}
-    for info in cast("list[object]", infos) if isinstance(infos, list) else []:
-        fields = cast("dict[str, object]", info) if isinstance(info, dict) else {}
+    for info in as_array(infos):
+        fields = as_object(info) or {}
         ref, name = fields.get("licenseId"), fields.get("name")
         if isinstance(ref, str) and isinstance(name, str):
             spdx = names.get(name.strip().lower())
@@ -59,9 +59,10 @@ def _refs(infos: object, names: Mapping[str, str]) -> dict[str, str]:
 
 
 def _package(package: object, refs: Mapping[str, str]) -> object:
-    if not isinstance(package, dict):
+    found = as_object(package)
+    if found is None:
         return package
-    fields = dict(cast("dict[str, object]", package))
+    fields = dict(found)
     for key in ("licenseDeclared", "licenseConcluded"):
         if isinstance(value := fields.get(key), str):
             fields[key] = WORD.sub(lambda word: refs.get(word[0], word[0]), value)

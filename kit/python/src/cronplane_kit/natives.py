@@ -11,9 +11,9 @@ from dataclasses import dataclass, replace
 from email.parser import HeaderParser
 from enum import StrEnum
 from pathlib import Path
-from typing import cast
 
 from .errors import StepError
+from .json_values import as_array, as_object
 
 #: The first bytes of a compiled library (ELF).
 ELF = b"\x7fELF"
@@ -130,11 +130,11 @@ class Line:
         return found
 
     def licences(self) -> tuple[tuple[tuple[int, ...], str], ...]:
-        found = self.fields.get("licences", {})
-        if not isinstance(found, dict):
+        found = as_object(self.fields.get("licences", {}))
+        if found is None:
             raise StepError(f"{self.table}: {self.name}: licences is not a table")
         pairs: list[tuple[tuple[int, ...], str]] = []
-        for since, spdx in cast("dict[str, object]", found).items():
+        for since, spdx in found.items():
             if not isinstance(spdx, str):
                 raise StepError(f"{self.table}: {self.name}: the licence from {since} is not text")
             pairs.append((_numbers(since), spdx))
@@ -155,9 +155,7 @@ def load_rules(table: Path) -> list[Rule]:
         raise StepError(f"{table.name}: {e}") from e
     rules: list[Rule] = []
     for name, value in data.items():
-        line = Line(
-            table.name, name, cast("dict[str, object]", value) if isinstance(value, dict) else {}
-        )
+        line = Line(table.name, name, as_object(value) or {})
         rules.append(
             Rule(
                 name,
@@ -247,7 +245,7 @@ def _npm_package(manifest: Path) -> Package | None:
         data: object = json.loads(manifest.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    fields = cast("dict[str, object]", data) if isinstance(data, dict) else {}
+    fields = as_object(data) or {}
     name, version, licence = fields.get("name"), fields.get("version"), fields.get("license")
     if not isinstance(name, str) or not isinstance(version, str):
         return None
@@ -323,14 +321,9 @@ def _declared(document: Path) -> list[Identity]:
         data: object = json.loads(document.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    components = (
-        cast("dict[str, object]", data).get("components") if isinstance(data, dict) else None
-    )
-    if not isinstance(components, list):
-        return []
     found: list[Identity] = []
-    for component in cast("list[object]", components):
-        fields = cast("dict[str, object]", component) if isinstance(component, dict) else {}
+    for component in as_array((as_object(data) or {}).get("components")):
+        fields = as_object(component) or {}
         name, version, purl = fields.get("name"), fields.get("version"), fields.get("purl")
         if not isinstance(name, str) or not isinstance(version, str):
             continue
@@ -352,13 +345,13 @@ def _declared(document: Path) -> list[Identity]:
 
 def _spdx(licenses: object) -> str | None:
     """The SPDX licence of a CycloneDX component: an id or an expression."""
-    for entry in cast("list[object]", licenses) if isinstance(licenses, list) else []:
-        fields = cast("dict[str, object]", entry) if isinstance(entry, dict) else {}
+    for entry in as_array(licenses):
+        fields = as_object(entry) or {}
         expression = fields.get("expression")
         if isinstance(expression, str):
             return expression
         licence = fields.get("license")
-        spdx = cast("dict[str, object]", licence).get("id") if isinstance(licence, dict) else None
+        spdx = (as_object(licence) or {}).get("id")
         if isinstance(spdx, str):
             return spdx
     return None

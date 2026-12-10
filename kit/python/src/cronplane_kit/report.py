@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import cast
+
+from .json_values import as_array, as_object
 
 #: The only version of the report this adapter reads.
 VERSION = 1
@@ -40,7 +41,7 @@ class Report:
     @classmethod
     def parse(cls, text: str) -> Report:
         try:
-            fields = _fields(json.loads(text))
+            fields = as_object(json.loads(text))
         except ValueError as e:
             raise ReportError(f"not JSON: {e}") from e
         if fields is None:
@@ -49,17 +50,17 @@ class Report:
             raise ReportError(
                 f"version {fields.get('version')!r}: this adapter reads version {VERSION}"
             )
-        action = _fields(fields.get("action")) or {}
+        action = as_object(fields.get("action")) or {}
         versions = tuple(
             version
-            for entry in _items(fields.get("matrix"))
-            if (version := _text((_fields(entry) or {}).get("version"))) is not None
+            for entry in as_array(fields.get("matrix"))
+            if (version := _text((as_object(entry) or {}).get("version"))) is not None
         )
         problems = tuple(
             Problem(
                 _text(p.get("rule")) or "", _text(p.get("at")) or "", _text(p.get("message")) or ""
             )
-            for p in (_fields(item) for item in _items(fields.get("problems")))
+            for p in (as_object(item) for item in as_array(fields.get("problems")))
             if p is not None
         )
         return cls(
@@ -70,19 +71,6 @@ class Report:
             problems,
             _text(action.get("requires_cronplane")),
         )
-
-
-def _fields(value: object) -> dict[str, object] | None:
-    """`value` when it is a JSON object."""
-    if not isinstance(value, dict):
-        return None
-    # json.loads builds objects with string keys only.
-    return cast("dict[str, object]", value)
-
-
-def _items(value: object) -> list[object]:
-    """`value` when it is a JSON array, else nothing."""
-    return cast("list[object]", value) if isinstance(value, list) else []
 
 
 def _text(value: object) -> str | None:

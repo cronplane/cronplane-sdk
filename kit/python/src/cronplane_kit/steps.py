@@ -10,10 +10,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import cast
 
 from .bounds import check_bounds
 from .errors import StepError
+from .json_values import as_object
 from .plan import NO_PLAN, Level, Plan
 from .sources import check_sources
 
@@ -611,8 +611,7 @@ def coverage_floor(action: Path) -> float:
 
 def _table(value: object) -> dict[str, object]:
     """`value` when it is a TOML table, else an empty one."""
-    # tomllib builds tables with string keys only.
-    return cast("dict[str, object]", value) if isinstance(value, dict) else {}
+    return as_object(value) or {}
 
 
 def _sync(ctx: Context, version: str) -> Command:

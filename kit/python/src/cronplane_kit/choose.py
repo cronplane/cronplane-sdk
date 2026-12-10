@@ -9,9 +9,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import cast
 
 from .errors import StepError
+from .json_values import as_array, as_object
 
 TOKEN = re.compile(r"\(|\)|[^\s()]+")
 
@@ -145,21 +145,22 @@ def choose_in_sbom(document: object, allowed: Sequence[str]) -> object:
     """An SBOM (SPDX or CycloneDX JSON) whose licence expressions are chosen:
     `licenseDeclared` and `licenseConcluded` of SPDX packages, `expression`
     of CycloneDX components."""
-    if not isinstance(document, dict):
+    fields = as_object(document)
+    if fields is None:
         return document
-    fields = cast("dict[str, object]", document)
     chosen = dict(fields)
-    if isinstance(packages := fields.get("packages"), list):
-        chosen["packages"] = [_spdx_package(p, allowed) for p in cast("list[object]", packages)]
-    if isinstance(components := fields.get("components"), list):
-        chosen["components"] = [_component(c, allowed) for c in cast("list[object]", components)]
+    if isinstance(fields.get("packages"), list):
+        chosen["packages"] = [_spdx_package(p, allowed) for p in as_array(fields.get("packages"))]
+    if isinstance(fields.get("components"), list):
+        chosen["components"] = [_component(c, allowed) for c in as_array(fields.get("components"))]
     return chosen
 
 
 def _spdx_package(package: object, allowed: Sequence[str]) -> object:
-    if not isinstance(package, dict):
+    found = as_object(package)
+    if found is None:
         return package
-    fields = dict(cast("dict[str, object]", package))
+    fields = dict(found)
     for key in ("licenseDeclared", "licenseConcluded"):
         if isinstance(value := fields.get(key), str):
             fields[key] = choose(value, allowed)
@@ -167,19 +168,22 @@ def _spdx_package(package: object, allowed: Sequence[str]) -> object:
 
 
 def _component(component: object, allowed: Sequence[str]) -> object:
-    if not isinstance(component, dict):
+    found = as_object(component)
+    if found is None:
         return component
-    fields = dict(cast("dict[str, object]", component))
-    licenses = fields.get("licenses")
-    if isinstance(licenses, list):
-        fields["licenses"] = [_licence(entry, allowed) for entry in cast("list[object]", licenses)]
+    fields = dict(found)
+    if isinstance(fields.get("licenses"), list):
+        fields["licenses"] = [
+            _licence(entry, allowed) for entry in as_array(fields.get("licenses"))
+        ]
     return fields
 
 
 def _licence(entry: object, allowed: Sequence[str]) -> object:
-    if not isinstance(entry, dict):
+    found = as_object(entry)
+    if found is None:
         return entry
-    fields = dict(cast("dict[str, object]", entry))
+    fields = dict(found)
     if isinstance(expression := fields.get("expression"), str):
         fields["expression"] = choose(expression, allowed)
     return fields

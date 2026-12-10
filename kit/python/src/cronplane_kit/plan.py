@@ -6,9 +6,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import cast
 
 from .errors import StepError
+from .json_values import as_array, as_object
 
 #: The only version of the plan this adapter reads.
 VERSION = 1
@@ -42,7 +42,7 @@ class Plan:
     @classmethod
     def parse(cls, text: str) -> Plan:
         try:
-            fields = _fields(json.loads(text))
+            fields = as_object(json.loads(text))
         except ValueError as e:
             raise PlanError(f"not JSON: {e}") from e
         if fields is None:
@@ -52,12 +52,12 @@ class Plan:
                 f"version {fields.get('version')!r}: this adapter reads version {VERSION}"
             )
         flows: list[Flow] = []
-        for item in _items(fields.get("flows")):
-            flow = _fields(item) or {}
+        for item in as_array(fields.get("flows")):
+            flow = as_object(item) or {}
             file, level = flow.get("file"), flow.get("level")
             if not isinstance(file, str) or level not in list(Level):
                 raise PlanError(f"a flow without a file or a level: {item!r}")
-            secrets = _fields(flow.get("secrets")) or {}
+            secrets = as_object(flow.get("secrets")) or {}
             flows.append(
                 Flow(
                     file,
@@ -67,7 +67,7 @@ class Plan:
                     ),
                 )
             )
-        services = tuple(s for s in _items(fields.get("services")) if isinstance(s, str))
+        services = tuple(s for s in as_array(fields.get("services")) if isinstance(s, str))
         return cls(services, tuple(flows))
 
     def of(self, level: Level) -> tuple[Flow, ...]:
@@ -95,16 +95,3 @@ class Plan:
 
 #: An action whose test flows are not read yet.
 NO_PLAN = Plan((), ())
-
-
-def _fields(value: object) -> dict[str, object] | None:
-    """`value` when it is a JSON object."""
-    if not isinstance(value, dict):
-        return None
-    # json.loads builds objects with string keys only.
-    return cast("dict[str, object]", value)
-
-
-def _items(value: object) -> list[object]:
-    """`value` when it is a JSON array, else an empty one."""
-    return cast("list[object]", value) if isinstance(value, list) else []
