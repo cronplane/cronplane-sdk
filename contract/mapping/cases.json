@@ -7213,6 +7213,132 @@
       "rejections": []
     },
     {
+      "name": "a repeated node under a record a reference brings into the file is written too",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@client": {
+                "column": "client_id",
+                "references": "client"
+              }
+            },
+            "client": {
+              "from": "clients",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              },
+              "contact": {
+                "from": "contacts",
+                "key": [
+                  "id"
+                ],
+                "parent": {
+                  "client": "client_id"
+                },
+                "@id": {
+                  "column": "id"
+                }
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "orders": [
+          "id",
+          "client_id"
+        ],
+        "clients": [
+          "id"
+        ],
+        "contacts": [
+          "id",
+          "client_id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "required": [],
+      "rejections": [],
+      "streams": {
+        "orders": [
+          {
+            "id": 1,
+            "client_id": "C1"
+          }
+        ],
+        "clients": [
+          {
+            "id": "C1"
+          },
+          {
+            "id": "C2"
+          }
+        ],
+        "contacts": [
+          {
+            "id": "K1",
+            "client_id": "C1"
+          },
+          {
+            "id": "K2",
+            "client_id": "C2"
+          }
+        ]
+      },
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1,
+                    "@client": "C1"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "client",
+                  "values": {
+                    "@id": "C1"
+                  },
+                  "children": [
+                    {
+                      "node": "contact",
+                      "values": {
+                        "@id": "K1"
+                      },
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "split_by: one file per value, in the order it first appears, each with its records and what they reference",
       "mapping": {
         "version": 1,
@@ -8108,6 +8234,161 @@
         }
       ],
       "rejections": []
+    },
+    {
+      "name": "an only_referenced node under a repeated node is written when the record that references it comes in a later pass",
+      "mapping": {
+        "version": 1,
+        "document": {
+          "book": {
+            "shop": {
+              "from": "shops",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "item": {
+                "from": "items",
+                "key": [
+                  "id"
+                ],
+                "parent": {
+                  "shop": "shop_id"
+                },
+                "only_referenced": true,
+                "@id": {
+                  "column": "id"
+                }
+              }
+            },
+            "order": {
+              "from": "orders",
+              "key": [
+                "id"
+              ],
+              "@id": {
+                "column": "id"
+              },
+              "@vendor": {
+                "column": "vendor_id",
+                "references": "vendor"
+              }
+            },
+            "vendor": {
+              "from": "vendors",
+              "key": [
+                "id"
+              ],
+              "only_referenced": true,
+              "@id": {
+                "column": "id"
+              },
+              "@item": {
+                "column": "item_id",
+                "references": "item"
+              }
+            }
+          }
+        }
+      },
+      "columns": {
+        "shops": [
+          "id"
+        ],
+        "items": [
+          "id",
+          "shop_id"
+        ],
+        "orders": [
+          "id",
+          "vendor_id"
+        ],
+        "vendors": [
+          "id",
+          "item_id"
+        ]
+      },
+      "variables": {},
+      "timezone": null,
+      "started_at": "2026-12-08T02:00:00Z",
+      "required": [],
+      "rejections": [],
+      "streams": {
+        "shops": [
+          {
+            "id": "S1"
+          }
+        ],
+        "items": [
+          {
+            "id": "I1",
+            "shop_id": "S1"
+          },
+          {
+            "id": "I2",
+            "shop_id": "S1"
+          }
+        ],
+        "orders": [
+          {
+            "id": 1,
+            "vendor_id": "V1"
+          }
+        ],
+        "vendors": [
+          {
+            "id": "V1",
+            "item_id": "I2"
+          }
+        ]
+      },
+      "files": [
+        {
+          "name": null,
+          "split": null,
+          "document": [
+            {
+              "node": "book",
+              "values": {},
+              "children": [
+                {
+                  "node": "shop",
+                  "values": {
+                    "@id": "S1"
+                  },
+                  "children": [
+                    {
+                      "node": "item",
+                      "values": {
+                        "@id": "I2"
+                      },
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "node": "order",
+                  "values": {
+                    "@id": 1,
+                    "@vendor": "V1"
+                  },
+                  "children": []
+                },
+                {
+                  "node": "vendor",
+                  "values": {
+                    "@id": "V1",
+                    "@item": "I2"
+                  },
+                  "children": []
+                }
+              ]
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "a repeated node under a node that is not, under a repeated node, reads by the record above; a column named like the split one elsewhere splits nothing",

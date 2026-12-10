@@ -98,28 +98,35 @@ const SCHEMA = [
   "CREATE INDEX refs_record ON refs (node, n)",
   "CREATE INDEX refs_target ON refs (target, key)",
   "CREATE TABLE rejections (stream TEXT, n INTEGER, node TEXT, reason TEXT, PRIMARY KEY (stream, n))",
-  "CREATE TABLE written (file INTEGER, node TEXT, n INTEGER, PRIMARY KEY (file, node, n))",
+  "CREATE TABLE written (file INTEGER, node TEXT, n INTEGER, wave INTEGER, PRIMARY KEY (file, node, n))",
+  "CREATE INDEX written_wave ON written (file, node, wave, n)",
 ];
 
 // The queries below start from the records a file writes (`written`), then follow
-// an index: their cost follows the size of the file, not of the streams.
+// an index: their cost follows the size of the file, not of the streams. Each
+// pass reads only the records the pass before added (`wave`).
 // `CROSS JOIN` keeps that order: SQLite never reorders it.
 
 /** Adds to a file the records of a node that a record it writes references. */
 const WRITE_REFERENCED =
-  "INSERT OR IGNORE INTO written SELECT ?, t.node, t.n FROM written w" +
+  "INSERT OR IGNORE INTO written SELECT ?, t.node, t.n, ? FROM written w" +
   " CROSS JOIN refs r ON r.node = w.node AND r.n = w.n" +
   " CROSS JOIN entries t ON t.node = r.target AND t.key = r.key" +
-  " WHERE w.file = ? AND r.target = ? AND t.state = ?";
-/** Adds to a file the records of a node under a record it writes. */
-const WRITE_UNDER =
-  "INSERT OR IGNORE INTO written SELECT ?, c.node, c.n FROM written w" +
+  " WHERE w.file = ? AND w.node = ? AND w.wave = ? AND r.target = ? AND t.state = ?";
+const UNDER_PARENT =
+  "INSERT OR IGNORE INTO written SELECT ?, c.node, c.n, ? FROM written w" +
   " CROSS JOIN entries p ON p.node = w.node AND p.n = w.n" +
   " CROSS JOIN entries c ON c.node = ? AND c.parent = p.key" +
-  " WHERE w.file = ? AND w.node = ? AND p.state = ? AND c.state = ?";
-/** `WRITE_UNDER`, for an `only_referenced` node: referenced too. */
+  " WHERE w.file = ? AND w.node = ?";
+/** Adds to a file the records of a node under a record it writes. */
+const WRITE_UNDER = UNDER_PARENT + " AND w.wave = ? AND p.state = ? AND c.state = ?";
+/**
+ * `WRITE_UNDER`, for an `only_referenced` node: referenced too. It reads every
+ * wave: the record that references a child can come after its parent.
+ */
 const WRITE_UNDER_REFERENCED =
-  WRITE_UNDER +
+  UNDER_PARENT +
+  " AND w.wave <= ? AND p.state = ? AND c.state = ?" +
   " AND EXISTS (SELECT 1 FROM refs r CROSS JOIN written v" +
   " ON v.file = w.file AND v.node = r.node AND v.n = r.n WHERE r.target = c.node AND r.key = c.key)";
 /** The records of a node a file writes under one record: by the index of parents. */
@@ -146,6 +153,7 @@ export class Resolution implements Disposable {
   private readonly folder: string;
   private readonly db: Database;
   private readonly nodes: readonly Repeated[];
+  private readonly referrers: ReadonlyMap<string, readonly string[]>;
   private planned = false;
 
   constructor(
@@ -153,6 +161,7 @@ export class Resolution implements Disposable {
     private readonly options: ResolveOptions,
   ) {
     this.nodes = [...repeated(mapping.document, null)];
+    this.referrers = referrers(this.nodes);
     this.folder = mkdtempSync(join(options.workdir, "mapping-"));
     this.db = new Database(join(this.folder, "records.sqlite"));
     for (const statement of SCHEMA) {
@@ -392,26 +401,28 @@ export class Resolution implements Disposable {
           continue;
         }
         if (split !== null && splitBy !== null && node.stream === splitBy[0]) {
-          this.db.run("INSERT INTO written SELECT ?, node, n FROM entries WHERE node = ? AND state = ? AND split = ?", [
+          this.db.run("INSERT INTO written SELECT ?, node, n, 0 FROM entries WHERE node = ? AND state = ? AND split = ?", [
             index,
             node.path,
             State.Kept,
             split,
           ]);
         } else {
-          this.db.run("INSERT INTO written SELECT ?, node, n FROM entries WHERE node = ? AND state = ?", [
+          this.db.run("INSERT INTO written SELECT ?, node, n, 0 FROM entries WHERE node = ? AND state = ?", [
             index,
             node.path,
             State.Kept,
           ]);
         }
       }
+      let wave = 0;
       let before = -1;
       while (before !== this.changes()) {
         before = this.changes();
         for (const { node, owner } of this.nodes) {
-          this.writeMore(index, node, owner);
+          this.writeMore(index, node, owner, wave);
         }
+        wave += 1;
       }
     })();
   }
@@ -420,16 +431,23 @@ export class Resolution implements Disposable {
     return this.db.query<{ total: number }, []>("SELECT total_changes() AS total").get()?.total ?? 0;
   }
 
-  /** Adds the records of `node` under a written record, or, with `only_referenced`, that a written record references. */
-  private writeMore(index: number, node: MappingNode, owner: MappingNode | null): void {
+  /**
+   * Adds, as wave `wave + 1`, the records of `node` under a record of wave
+   * `wave`, or, with `only_referenced`, that one references.
+   */
+  private writeMore(index: number, node: MappingNode, owner: MappingNode | null, wave: number): void {
     if (owner === null && node.onlyReferenced) {
-      this.db.run(WRITE_REFERENCED, [index, index, node.path, State.Kept]);
+      for (const referrer of this.referrers.get(node.path) ?? []) {
+        this.db.run(WRITE_REFERENCED, [index, wave + 1, index, referrer, wave, node.path, State.Kept]);
+      }
     } else if (owner !== null) {
       this.db.run(node.onlyReferenced ? WRITE_UNDER_REFERENCED : WRITE_UNDER, [
         index,
+        wave + 1,
         node.path,
         index,
         owner.path,
+        wave,
         State.Kept,
         State.Kept,
       ]);
@@ -527,6 +545,21 @@ function fault(node: MappingNode, record: Json, run: MappingRun, required: (leaf
 }
 
 /** The leaves of the element of `node`: its own, and those of its nodes that are not repeated. */
+/**
+ * The repeated nodes whose leaves reference each node, by its path: the
+ * written records that can bring a referenced one into a file.
+ */
+function referrers(nodes: readonly Repeated[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const { node } of nodes) {
+    const targets = new Set([...leaves(node)].flatMap((leaf) => (leaf.references === null ? [] : [leaf.references])));
+    for (const target of targets) {
+      found.set(target, [...(found.get(target) ?? []), node.path]);
+    }
+  }
+  return found;
+}
+
 function* leaves(node: MappingNode): Generator<MappingLeaf> {
   for (const child of node.children) {
     if (child instanceof MappingLeaf) {

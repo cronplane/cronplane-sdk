@@ -105,34 +105,38 @@ _SCHEMA: Final = (
     "CREATE INDEX refs_target ON refs (target, key)",
     "CREATE TABLE rejections (stream TEXT, n INTEGER, node TEXT, reason TEXT,"
     " PRIMARY KEY (stream, n))",
-    "CREATE TABLE written (file INTEGER, node TEXT, n INTEGER, PRIMARY KEY (file, node, n))",
+    "CREATE TABLE written (file INTEGER, node TEXT, n INTEGER, wave INTEGER,"
+    " PRIMARY KEY (file, node, n))",
+    "CREATE INDEX written_wave ON written (file, node, wave, n)",
 )
 
 
 # The queries below start from the records a file writes (`written`), then follow
-# an index: their cost follows the size of the file, not of the streams.
+# an index: their cost follows the size of the file, not of the streams. Each
+# pass reads only the records the pass before added (`wave`).
 # `CROSS JOIN` keeps that order: SQLite never reorders it.
 
 #: Adds to a file the records of a node that a record it writes references.
 _WRITE_REFERENCED: Final = (
-    "INSERT OR IGNORE INTO written SELECT ?, t.node, t.n FROM written w"
+    "INSERT OR IGNORE INTO written SELECT ?, t.node, t.n, ? FROM written w"
     " CROSS JOIN refs r ON r.node = w.node AND r.n = w.n"
     " CROSS JOIN entries t ON t.node = r.target AND t.key = r.key"
-    " WHERE w.file = ? AND r.target = ? AND t.state = ?"
+    " WHERE w.file = ? AND w.node = ? AND w.wave = ? AND r.target = ? AND t.state = ?"
 )
 #: Adds to a file the records of a node under a record it writes.
 _WRITE_UNDER: Final = (
-    "INSERT OR IGNORE INTO written SELECT ?, c.node, c.n FROM written w"
+    "INSERT OR IGNORE INTO written SELECT ?, c.node, c.n, ? FROM written w"
     " CROSS JOIN entries p ON p.node = w.node AND p.n = w.n"
     " CROSS JOIN entries c ON c.node = ? AND c.parent = p.key"
-    " WHERE w.file = ? AND w.node = ? AND p.state = ? AND c.state = ?"
+    " WHERE w.file = ? AND w.node = ? AND w.wave = ? AND p.state = ? AND c.state = ?"
 )
-#: `_WRITE_UNDER`, for an `only_referenced` node: referenced too.
+#: `_WRITE_UNDER`, for an `only_referenced` node: referenced too. It reads every
+#: wave: the record that references a child can come after its parent.
 _WRITE_UNDER_REFERENCED: Final = (
-    "INSERT OR IGNORE INTO written SELECT ?, c.node, c.n FROM written w"
+    "INSERT OR IGNORE INTO written SELECT ?, c.node, c.n, ? FROM written w"
     " CROSS JOIN entries p ON p.node = w.node AND p.n = w.n"
     " CROSS JOIN entries c ON c.node = ? AND c.parent = p.key"
-    " WHERE w.file = ? AND w.node = ? AND p.state = ? AND c.state = ?"
+    " WHERE w.file = ? AND w.node = ? AND w.wave <= ? AND p.state = ? AND c.state = ?"
     " AND EXISTS (SELECT 1 FROM refs r CROSS JOIN written v"
     " ON v.file = w.file AND v.node = r.node AND v.n = r.n"
     " WHERE r.target = c.node AND r.key = c.key)"
@@ -169,6 +173,7 @@ class Resolution:
         self._required = required
         self._refuses = refuses
         self._nodes = list(_repeated(mapping.document, None))
+        self._referrers = _referrers(self._nodes)
         handle, name = tempfile.mkstemp(prefix="mapping-", suffix=".sqlite", dir=workdir)
         os.close(handle)
         self._path = Path(name)
@@ -385,30 +390,41 @@ class Resolution:
                 continue
             if split is not None and split_by is not None and node.stream == split_by[0]:
                 self._db.execute(
-                    "INSERT INTO written SELECT ?, node, n FROM entries"
+                    "INSERT INTO written SELECT ?, node, n, 0 FROM entries"
                     " WHERE node = ? AND state = ? AND split = ?",
                     (index, node.path, _State.KEPT, split),
                 )
             else:
                 self._db.execute(
-                    "INSERT INTO written SELECT ?, node, n FROM entries"
+                    "INSERT INTO written SELECT ?, node, n, 0 FROM entries"
                     " WHERE node = ? AND state = ?",
                     (index, node.path, _State.KEPT),
                 )
+        wave = 0
         before = -1
         while before != self._db.total_changes:
             before = self._db.total_changes
             for node, owner in self._nodes:
-                self._write_more(index, node, owner)
+                self._write_more(index, node, owner, wave)
+            wave += 1
 
-    def _write_more(self, index: int, node: MappingNode, owner: MappingNode | None) -> None:
-        """Adds the records of `node` under a written record, or, with
-        `only_referenced`, that a written record references."""
+    def _write_more(
+        self, index: int, node: MappingNode, owner: MappingNode | None, wave: int
+    ) -> None:
+        """Adds, as wave `wave + 1`, the records of `node` under a record of
+        wave `wave`, or, with `only_referenced`, that one references."""
         if owner is None and node.only_referenced:
-            self._db.execute(_WRITE_REFERENCED, (index, index, node.path, _State.KEPT))
+            for referrer in self._referrers.get(node.path, ()):
+                self._db.execute(
+                    _WRITE_REFERENCED,
+                    (index, wave + 1, index, referrer, wave, node.path, _State.KEPT),
+                )
         elif owner is not None:
             query = _WRITE_UNDER_REFERENCED if node.only_referenced else _WRITE_UNDER
-            self._db.execute(query, (index, node.path, index, owner.path, _State.KEPT, _State.KEPT))
+            self._db.execute(
+                query,
+                (index, wave + 1, node.path, index, owner.path, wave, _State.KEPT, _State.KEPT),
+            )
 
     def _group(
         self,
@@ -499,6 +515,16 @@ def _fault(
             if reason is not None:
                 return reason
     return None
+
+
+def _referrers(nodes: Iterable[tuple[MappingNode, MappingNode | None]]) -> dict[str, list[str]]:
+    """The repeated nodes whose leaves reference each node, by its path: the
+    written records that can bring a referenced one into a file."""
+    found: dict[str, list[str]] = {}
+    for node, _ in nodes:
+        for target in dict.fromkeys(leaf.references for leaf in _leaves(node) if leaf.references):
+            found.setdefault(target, []).append(node.path)
+    return found
 
 
 def _leaves(node: MappingNode) -> Iterator[MappingLeaf]:
