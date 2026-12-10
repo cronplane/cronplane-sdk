@@ -39,6 +39,7 @@ _MAPPING: JsonValue = {
                     "@id": {"column": "id"},
                     "@product": {"column": "product_id", "references": "product"},
                     "@state": {"column": "state", "table": {"A": "OPEN", "C": "CLOSED"}},
+                    "@agency": {"column": "agency", "references": "agency"},
                     "role": {
                         "from": "roles",
                         "parent": {"booking": "booking_id"},
@@ -64,7 +65,12 @@ _MAPPING: JsonValue = {
                 "only_referenced": True,
                 "@id": {"column": "id"},
             },
-            "agency": {"from": "bookings", "key": ["agency"], "@id": {"column": "agency"}},
+            "agency": {
+                "from": "bookings",
+                "key": ["agency"],
+                "only_referenced": True,
+                "@id": {"column": "agency"},
+            },
         }
     },
 }

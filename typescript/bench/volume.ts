@@ -28,6 +28,7 @@ const MAPPING: JsonValue = {
           "@id": { column: "id" },
           "@product": { column: "product_id", references: "product" },
           "@state": { column: "state", table: { A: "OPEN", C: "CLOSED" } },
+          "@agency": { column: "agency", references: "agency" },
           role: { from: "roles", parent: { booking: "booking_id" }, "@person": { column: "person_id", references: "person" } },
           payment: { from: "payments", parent: { booking: "booking_id" }, "@amount": { column: "amount" } },
         },
@@ -40,7 +41,7 @@ const MAPPING: JsonValue = {
         "@maker": { column: "maker_id", references: "maker" },
       },
       maker: { from: "makers", key: ["id"], only_referenced: true, "@id": { column: "id" } },
-      agency: { from: "bookings", key: ["agency"], "@id": { column: "agency" } },
+      agency: { from: "bookings", key: ["agency"], only_referenced: true, "@id": { column: "agency" } },
     },
   },
 };
