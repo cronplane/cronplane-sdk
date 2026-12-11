@@ -27,18 +27,42 @@ export interface SmtpOptions {
   readonly timeout?: number;
   /** A file of CA certificates to trust instead of the system's. */
   readonly caFile?: string;
+  /** The most bytes of a message as sent: 25 MB by default, what Gmail takes. */
+  readonly maxSize?: number;
   readonly resolve?: Resolve;
   /** Where a connection to a checked address goes (tests only). */
   readonly dial?: (address: Address) => Address;
+}
+
+/** A file joined to a message: its name, its media type (`text/csv`) and its bytes. */
+export interface Attachment {
+  readonly name: string;
+  readonly contentType: string;
+  readonly content: Uint8Array;
 }
 
 /** One message: its text, and an HTML alternative to it. */
 export interface Message {
   readonly sender: string;
   readonly to: readonly string[];
+  /** Copies: in the Cc header, and recipients. */
+  readonly cc?: readonly string[];
+  /** Blind copies: recipients, in no header. */
+  readonly bcc?: readonly string[];
+  /** The address an answer goes to. */
+  readonly replyTo?: string;
+  /** Files joined to it, in this order. */
+  readonly attachments?: readonly Attachment[];
   readonly subject: string;
-  readonly text: string;
+  readonly text?: string;
   readonly html?: string;
+}
+
+/** A message the server took: the recipients it refused, each with its answer (`550 no such user`). The others got it. */
+export interface SentMessage {
+  /** Its `Message-ID` header, `<…@…>`. */
+  readonly messageId: string;
+  readonly refused: Readonly<Record<string, string>>;
 }
 
 interface Server {
@@ -55,6 +79,8 @@ const PORTS: ReadonlyMap<string, number> = new Map([
   ["smtps:", 465],
 ]);
 const ADDRESS = /^[^\s<>@]+@[^\s<>@]+$/;
+/** `Name <a@b>`: a name, plain or quoted, then an address in angle brackets. */
+const NAMED = /^((?:[^"<>@,;\\\r\n]*)|(?:\s*"(?:[^"\\\r\n]|\\[^\r\n])*"\s*))<([^\s<>@]+@[^\s<>@]+)>$/;
 const ASCII = /^[\x20-\x7e]*$/;
 /** The bytes of UTF-8 one encoded word of a header carries: its line stays under 78 characters. */
 const WORD_BYTES = 39;
@@ -98,7 +124,7 @@ function headerValue(value: string): string {
   const words: string[] = [];
   let word = "";
   for (const character of value) {
-    if (Buffer.byteLength(word + character, "utf8") > WORD_BYTES) {
+    if (Buffer.byteLength(word + character) > WORD_BYTES) {
       words.push(word);
       word = "";
     }
@@ -113,36 +139,95 @@ function part(type: string, text: string): string {
   return `Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${lines.join("\r\n")}\r\n`;
 }
 
+/** An address for a header: as written, its name in encoded words when it is not ASCII. */
+function headerAddress(item: string): string {
+  const name = NAMED.exec(item)?.[1]?.trim() ?? "";
+  return ASCII.test(name) ? item : `${headerValue(name)} <${bare(item)}>`;
+}
+
+/** The address of `Name <a@b>` alone, for the envelope. */
+function bare(item: string): string {
+  return NAMED.exec(item)?.[2] ?? item;
+}
+
 /** The message as sent after `DATA`, checked: no line of it starts with a dot. */
-function encoded(message: Message): string {
+function encoded(message: Message, messageId: string): string {
   if (message.to.length === 0) {
     throw new SmtpError("a message has one recipient at least");
   }
-  const wrong = [message.sender, ...message.to].find((address) => !ADDRESS.test(address));
+  const addresses = [
+    message.sender,
+    ...message.to,
+    ...(message.cc ?? []),
+    ...(message.bcc ?? []),
+    ...(message.replyTo === undefined ? [] : [message.replyTo]),
+  ];
+  const wrong = addresses.find((address) => !ADDRESS.test(address) && !NAMED.test(address));
   if (wrong !== undefined) {
-    throw new SmtpError(`${JSON.stringify(wrong)} is not an address (name@domain)`);
+    throw new SmtpError(`${JSON.stringify(wrong)} is not one address (a@example.com or Name <a@example.com>)`);
+  }
+  if (message.text === undefined && message.html === undefined) {
+    throw new SmtpError("a message has a text or an HTML body");
   }
   if (/[\r\n]/.test(message.subject)) {
     throw new SmtpError("the message has a header that is not one line: its subject");
   }
-  const domain = message.sender.slice(message.sender.indexOf("@") + 1);
   const headers = [
-    `From: ${message.sender}`,
-    `To: ${message.to.join(",\r\n ")}`,
+    `From: ${headerAddress(message.sender)}`,
+    `To: ${message.to.map(headerAddress).join(",\r\n ")}`,
+    ...(message.cc?.length ? [`Cc: ${message.cc.map(headerAddress).join(",\r\n ")}`] : []),
+    ...(message.replyTo === undefined ? [] : [`Reply-To: ${headerAddress(message.replyTo)}`]),
     `Subject: ${headerValue(message.subject)}`,
     `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,
-    `Message-ID: <${randomUUID()}@${domain}>`,
+    `Message-ID: ${messageId}`,
     "MIME-Version: 1.0",
   ].join("\r\n");
-  if (message.html === undefined) {
-    return `${headers}\r\n${part("text/plain", message.text)}`;
+  const content = readable(message);
+  const attachments = message.attachments ?? [];
+  if (attachments.length === 0) {
+    return `${headers}\r\n${content}`;
   }
+  return `${headers}\r\n${multipart("mixed", [content, ...attachments.map(attached)])}`;
+}
+
+/** The text of a message, with its HTML alternative when it has one. */
+function readable(message: Message): string {
+  if (message.html === undefined) {
+    return part("text/plain", message.text ?? "");
+  }
+  if (message.text === undefined) {
+    return part("text/html", message.html);
+  }
+  return multipart("alternative", [part("text/plain", message.text), part("text/html", message.html)]);
+}
+
+/** Parts in one multipart entity of `subtype`. */
+function multipart(subtype: string, parts: readonly string[]): string {
   const boundary = `=_${randomUUID()}`;
   return [
-    `${headers}\r\nContent-Type: multipart/alternative;\r\n boundary="${boundary}"\r\n`,
-    `--${boundary}\r\n${part("text/plain", message.text)}`,
-    `--${boundary}\r\n${part("text/html", message.html)}`,
+    `Content-Type: multipart/${subtype};\r\n boundary="${boundary}"\r\n`,
+    ...parts.map((entity) => `--${boundary}\r\n${entity}`),
     `--${boundary}--\r\n`,
+  ].join("\r\n");
+}
+
+/** The `filename` parameter: quoted when printable ASCII, else in UTF-8, percent-encoded (RFC 2231). */
+function filename(name: string): string {
+  if (ASCII.test(name)) {
+    return `filename="${name}"`;
+  }
+  return `filename*=utf-8''${encodeURIComponent(name)}`;
+}
+
+/** A file joined to a message, in base64. */
+function attached(attachment: Attachment): string {
+  const lines = Buffer.from(attachment.content).toString("base64").match(/.{1,76}/g) ?? [];
+  return [
+    `Content-Type: ${attachment.contentType}`,
+    `Content-Disposition: attachment; ${filename(attachment.name)}`,
+    "Content-Transfer-Encoding: base64",
+    "",
+    `${lines.join("\r\n")}\r\n`,
   ].join("\r\n");
 }
 
@@ -239,10 +324,15 @@ class Session {
     }
   }
 
+  /** Sends `command` and gives its answer, whatever its code. */
+  async ask(command: string): Promise<Reply> {
+    this.socket.write(`${command}\r\n`);
+    return this.reply();
+  }
+
   /** Sends `command` and gives its answer when its code is one of `expected`; `said` names it in an error. */
   async command(command: string, expected: readonly number[], said: string = command): Promise<Reply> {
-    this.socket.write(`${command}\r\n`);
-    const reply = await this.reply();
+    const reply = await this.ask(command);
     if (!expected.includes(reply.code)) {
       throw new SmtpError(`${said}: the server answered ${String(reply.code)} ${reply.lines.at(-1) ?? ""}`);
     }
@@ -266,7 +356,8 @@ export class SmtpClient {
   /** The hosts the step reaches in clear, beside this machine. */
   readonly plain: AllowedHosts | undefined;
   readonly timeout: number;
-  private readonly ca: string | undefined;
+  readonly maxSize: number;
+  private readonly ca: Buffer | undefined;
   private readonly resolve: Resolve;
   private readonly dial: (address: Address) => Address;
 
@@ -277,8 +368,9 @@ export class SmtpClient {
     this.allowed = options.allowed;
     this.plain = options.plain;
     this.timeout = options.timeout ?? 30_000;
+    this.maxSize = options.maxSize ?? 25_000_000;
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- a file the action's code names
-    this.ca = options.caFile === undefined ? undefined : readFileSync(options.caFile, "utf8");
+    this.ca = options.caFile === undefined ? undefined : readFileSync(options.caFile);
     this.resolve = options.resolve ?? systemResolve;
     this.dial = options.dial ?? ((address) => address);
   }
@@ -287,9 +379,17 @@ export class SmtpClient {
    * Sends one message through the server at `url`
    * (`smtp://user:password@host:587`, `smtps://…:465`; a secret of the step).
    */
-  async send(url: string, message: Message): Promise<void> {
+  async send(url: string, message: Message): Promise<SentMessage> {
     const server = serverOf(url);
-    const data = encoded(message);
+    const sender = bare(message.sender);
+    const domain = sender.slice(sender.indexOf("@") + 1);
+    const messageId = `<${randomUUID()}@${domain}>`;
+    const data = encoded(message, messageId);
+    // What goes before the closing dot: the message and the end of its last line.
+    const size = Buffer.byteLength(data) + 2;
+    if (size > this.maxSize) {
+      throw new SmtpError(`the message is ${String(size)} bytes, over the ${String(this.maxSize)} bytes a message may have`);
+    }
     this.allowed?.check(server.host, server.port);
     const addresses = await this.resolve(server.host);
     if (addresses.length === 0) {
@@ -319,13 +419,23 @@ export class SmtpClient {
         offered = await session.hello();
       }
       await login(session, server, offered);
-      await session.command(`MAIL FROM:<${message.sender}>`, [250]);
-      for (const recipient of message.to) {
-        await session.command(`RCPT TO:<${recipient}>`, [250, 251]);
+      await session.command(`MAIL FROM:<${sender}>`, [250]);
+      const recipients = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map(bare);
+      const refused = new Map<string, string>();
+      for (const recipient of recipients) {
+        const reply = await session.ask(`RCPT TO:<${recipient}>`);
+        if (reply.code !== 250 && reply.code !== 251) {
+          refused.set(recipient, `${String(reply.code)} ${reply.lines.at(-1) ?? ""}`);
+        }
+      }
+      if (refused.size === recipients.length) {
+        const each = [...refused].map(([recipient, answer]) => `${recipient} (${answer})`);
+        throw new SmtpError(`the server refused every recipient: ${each.join(", ")}`);
       }
       await session.command("DATA", [354]);
       await session.command(`${data}\r\n.`, [250], "the message");
       await session.command("QUIT", [221]);
+      return { messageId, refused: Object.fromEntries(refused) };
     } catch (e) {
       if (e instanceof ActionError) {
         throw e;

@@ -55,7 +55,7 @@ export {
   type ResolveOptions,
 } from "./resolution.ts";
 export { Problem, RecordSchema } from "./schema.ts";
-export { type Message, SmtpClient, type SmtpOptions } from "./smtp.ts";
+export { type Attachment, type Message, type SentMessage, SmtpClient, type SmtpOptions } from "./smtp.ts";
 export { MAX_STATE_BYTES, State } from "./state.ts";
 export {
   type Closing,
