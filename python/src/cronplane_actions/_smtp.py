@@ -10,14 +10,17 @@ clear, it goes to this machine only, or to a host the step names in
 
 from __future__ import annotations
 
+import contextlib
 import re
 import smtplib
 import socket
 import ssl
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from email.message import EmailMessage
+from email.policy import default
 from email.utils import formatdate
+from typing import BinaryIO
 from urllib.parse import SplitResult, unquote, urlsplit
 from uuid import uuid4
 
@@ -28,27 +31,49 @@ from ._network import AllowedHosts, IpAddress, is_loopback
 _PORTS = {"smtp": 587, "smtps": 465}
 # The most characters of a line, without its CRLF (RFC 5322 §2.1.1).
 _MAX_LINE = 998
+# The bytes sent at a time: the timeout runs for each, so a slow link only fails when it stops.
+_SENT_PIECE = 65_536
+# The most lines of an answer: a server that never ends one fills no memory.
+_ANSWER_LINES = 100
+# The most bytes of a line of an answer, its CRLF included: the limit of smtplib and of the
+# TypeScript library, over the 512 of RFC 5321 §4.5.3.1.5.
+_ANSWER_LINE = 8192
 # `type/subtype`, each a restricted name of RFC 6838: 127 characters at most.
 _MEDIA_TYPE = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}"
 )
 
+# What a subject, a display name or a file name loses: a control character
+# of C0, DEL or C1, or a line break (`str.splitlines` cuts at U+2028, U+2029).
+_NOISE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+# What starts an encoded word (RFC 2047): its `?` goes too. The email package
+# decodes one, and finds there the line breaks that `_NOISE` did not see.
+_WORD_START = re.compile(r"=\?+")
+# The same in a display name, whose quoted form may escape the `?`.
+_NAME_WORD_START = re.compile(r"=(?:\\?\?)+")
+# A run of spaces of a subject, and of a display name, whose quoted form may
+# escape them: a header folded inside a long one has a line of spaces alone,
+# which RFC 5322 §3.2.2 forbids.
+_SPACES = re.compile(r" {2,}")
+_NAME_SPACES = re.compile(r" (?:\\? )+")
 # One address, alone or after a display name, plain or quoted: the grammar of
 # the TypeScript library too. A comma, a semicolon or a parenthesis in it would
 # make a mail reader see two addresses, or a comment; a colon, a group: smtplib
-# sends `group:a@b` to `a@b`. A backslash escapes the character after it, the
-# `>` of the header too.
-_ADDRESS = r'[^\s<>@,;:()"\\\x00-\x1f\x7f]+@[^\s<>@,;:()"\\\x00-\x1f\x7f]+'
+# sends `group:a@b` to `a@b`. `\s` is not the same set in Python and JavaScript:
+# U+FEFF is named, and every control character.
+# An encoded word in it would be read as another address; a backslash escapes
+# the character after it, the `>` of the header too.
+_ADDRESS = (
+    r'(?!\S*=\?)[^\s<>@,;:()"\\\x00-\x1f\x7f-\x9f\ufeff]+@[^\s<>@,;:()"\\\x00-\x1f\x7f-\x9f\ufeff]+'
+)
 _ITEM = re.compile(
     rf"(?P<alone>{_ADDRESS})"
-    r'|(?P<name>[^"<>@,;\\\x00-\x1f\x7f]*|\s*"(?:[^"\\\x00-\x1f\x7f]|\\[^\x00-\x1f\x7f])*"\s*)'
+    r'|(?P<name>[^"<>@,;\\]*|[ \t]*"(?:[^"\\]|\\[\s\S])*"[ \t]*)'
     rf"<(?P<address>{_ADDRESS})>"
 )
 # What RFC 5322 keeps out of a plain display name: `Acme: Billing` would
 # read as a group, `Acme (x` as a comment.
 _SPECIALS = re.compile(r'[()<>\[\]:;@\\,."]')
-# A C0 or C1 control character, or half of a UTF-16 pair: no file name has one.
-_NOT_IN_A_NAME = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
 @dataclass(frozen=True)
@@ -77,6 +102,31 @@ def _server(url: str) -> _Server:
     return _Server(parts.scheme, parts.hostname, port, user, password)
 
 
+class _OverLong(Exception):
+    """An answer over `_ANSWER_LINES` lines or with a line over `_ANSWER_LINE` bytes."""
+
+
+class _Answer:
+    """The lines the server writes, `left` more at most in the answer read."""
+
+    def __init__(self, file: BinaryIO) -> None:
+        self._file = file
+        self.left = _ANSWER_LINES
+
+    def readline(self, _size: int = -1) -> bytes:
+        """The next line, read up to `_ANSWER_LINE` bytes whatever size smtplib asks."""
+        if self.left == 0:
+            raise _OverLong(f"over {_ANSWER_LINES} lines")
+        self.left -= 1
+        line = self._file.readline(_ANSWER_LINE + 1)
+        if len(line) > _ANSWER_LINE:
+            raise _OverLong(f"a line over {_ANSWER_LINE} bytes")
+        return line
+
+    def close(self) -> None:
+        self._file.close()
+
+
 class _Pinned(smtplib.SMTP):
     """An SMTP session over a socket that already goes to a checked address."""
 
@@ -92,6 +142,32 @@ class _Pinned(smtplib.SMTP):
 
     def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
         return self._pinned
+
+    def getreply(self) -> tuple[int, bytes]:
+        """Returns the answer of the server as smtplib reads it, in
+        `_ANSWER_LINES` lines at most."""
+        if self.file is None:
+            if self.sock is None:
+                raise smtplib.SMTPServerDisconnected("please run connect() first")
+            self.file = _Answer(self.sock.makefile("rb"))
+        self.file.left = _ANSWER_LINES
+        try:
+            return super().getreply()
+        except _OverLong as e:
+            raise smtplib.SMTPServerDisconnected(f"not an SMTP answer: {e}") from None
+
+    def send(self, s: bytes | str) -> None:  # pyright: ignore[reportIncompatibleMethodOverride] # smtplib sends bytes or str
+        """Sends `s` a piece at a time, each taken by the server within the timeout."""
+        for start in range(0, len(s), _SENT_PIECE):
+            try:
+                super().send(s[start : start + _SENT_PIECE])
+            except smtplib.SMTPServerDisconnected as e:
+                if not isinstance(e.__context__, TimeoutError):
+                    raise
+                waited = round((self._pinned.gettimeout() or 0) * 1000)
+                raise smtplib.SMTPServerDisconnected(
+                    f"the server read nothing within {waited} ms"
+                ) from e.__context__
 
 
 @dataclass(frozen=True)
@@ -150,6 +226,17 @@ class SmtpClient:
         (`smtp://user:password@host:587`, `smtps://…:465`; a secret of the
         step). `text` is its body; `html`, an alternative to it."""
         server = _server(url)
+        sender, reply_to = _named(sender), None if reply_to is None else _named(reply_to)
+        to, cc, bcc = [*map(_named, to)], [*map(_named, cc)], [*map(_named, bcc)]
+        attachments = [replace(each, name=_clean(each.name)) for each in attachments]
+        if not to:
+            raise SmtpError("a message has one recipient at least")
+        _check(
+            [sender, *to, *cc, *bcc, *([] if reply_to is None else [reply_to])],
+            [each.content_type for each in attachments],
+        )
+        if text is None and html is None:
+            raise SmtpError("a message has a text or an HTML body")
         message = _message(
             sender=sender,
             to=to,
@@ -163,22 +250,23 @@ class SmtpClient:
         envelope_from = _bare(sender)
         # Once each: a refusal counted twice would hide that every one was refused.
         envelope_to = list(dict.fromkeys(_bare(address) for address in [*to, *cc, *bcc]))
-        envelope = [envelope_from, *envelope_to]
+        addresses = [envelope_from, *envelope_to]
         if reply_to is not None:
-            envelope.append(_bare(reply_to))
-        international = not all(address.isascii() for address in envelope)
-        sent = message.as_bytes(policy=message.policy.clone(linesep="\r\n"))
+            addresses.append(_bare(reply_to))
+        international = not all(address.isascii() for address in addresses)
+        # The bytes checked are the bytes sent: SMTPUTF8 keeps every header as written.
+        sent = message.as_bytes(policy=default.clone(linesep="\r\n", utf8=international))
         # A name of one long word cannot be folded.
         if any(len(line) > _MAX_LINE for line in sent.partition(b"\r\n\r\n")[0].split(b"\r\n")):
             raise SmtpError(f"the message has a header line over {_MAX_LINE} characters")
-        size = len(sent)
-        if size > self.max_size:
+        if len(sent) > self.max_size:
             raise SmtpError(
-                f"the message is {size} bytes, over the {self.max_size} bytes a message may have"
+                f"the message is {len(sent)} bytes, over the {self.max_size} bytes "
+                "a message may have"
             )
-        addresses = self._checked(server)
-        clear = server.scheme == "smtp" and self._clear(server, addresses)
-        sock = self._open(addresses, server)
+        reachable = self._checked(server)
+        clear = server.scheme == "smtp" and self._clear(server, reachable)
+        sock = self._open(reachable, server)
         session = _Pinned(sock, server.host)
         try:
             session.connect(server.host, server.port)
@@ -199,11 +287,16 @@ class SmtpClient:
                     f"{server.host}:{server.port}: an address has non-ASCII characters, and "
                     "the server does not offer SMTPUTF8"
                 )
-            refused = session.send_message(
-                message,
-                from_addr=envelope_from,
-                to_addrs=envelope_to,
+            refused = session.sendmail(
+                envelope_from,
+                envelope_to,
+                sent,
+                mail_options=["SMTPUTF8", "BODY=8BITMIME"] if international else [],
             )
+            # The server has the message: a failed QUIT must not make a retry send it twice.
+            # SMTPException is an OSError.
+            with contextlib.suppress(OSError):
+                session.quit()
         except smtplib.SMTPRecipientsRefused as e:
             each = ", ".join(
                 f"{address} ({answer})" for address, answer in _answers(e.recipients).items()
@@ -270,32 +363,25 @@ def _message(  # noqa: PLR0913 # the parts of a message, each named
     html: str | None,
     attachments: Sequence[Attachment],
 ) -> EmailMessage:
-    if not to:
-        raise SmtpError("a message has one recipient at least")
-    for attachment in attachments:
-        _check(attachment)
     message = EmailMessage()
-    try:
-        message["From"] = _header(sender)
-        message["To"] = ", ".join(map(_header, to))
-        if cc:
-            message["Cc"] = ", ".join(map(_header, cc))
-        if reply_to is not None:
-            message["Reply-To"] = _header(reply_to)
-        message["Subject"] = subject
-    except ValueError as e:
-        raise SmtpError(f"the message has a header that is not one line: {e}") from e
+    message["From"] = _header(sender)
+    message["To"] = ", ".join(map(_header, to))
+    if cc:
+        message["Cc"] = ", ".join(map(_header, cc))
+    if reply_to is not None:
+        message["Reply-To"] = _header(reply_to)
+    message["Subject"] = _SPACES.sub(" ", _plain(_whole(subject))).strip(" ")
     message["Date"] = formatdate()
     # The domain of the sender: make_msgid gives the name of this machine.
     message["Message-ID"] = f"<{uuid4()}@{_bare(sender).rpartition('@')[2]}>"
-    if text is None:
-        if html is None:
-            raise SmtpError("a message has a text or an HTML body")
-        message.set_content(html, subtype="html")
-    else:
-        message.set_content(text)
-        if html is not None:
-            message.add_alternative(html, subtype="html")
+    # In base64, as the TypeScript library: a server without 8BITMIME takes ASCII only.
+    if text is not None:
+        message.set_content(_whole(text), cte="base64")
+    if html is not None:
+        if text is None:
+            message.set_content(_whole(html), subtype="html", cte="base64")
+        else:
+            message.add_alternative(_whole(html), subtype="html", cte="base64")
     for attachment in attachments:
         maintype, _, subtype = attachment.content_type.partition("/")
         message.add_attachment(
@@ -304,20 +390,18 @@ def _message(  # noqa: PLR0913 # the parts of a message, each named
     return message
 
 
-def _check(attachment: Attachment) -> None:
-    """Refuses an attachment that would break the message."""
-    if _MEDIA_TYPE.fullmatch(attachment.content_type) is None:
-        raise SmtpError(f"{attachment.content_type!r} is not a media type (type/subtype)")
-    if attachment.content_type.lower().startswith(("multipart/", "message/")):
+def _check(addresses: Sequence[str], types: Sequence[str]) -> None:
+    """Refuses an address that is not one, then a type of attachment that would
+    break the message: the order of the TypeScript library."""
+    for item in addresses:
+        _item(item)
+    for each in types:
+        if _MEDIA_TYPE.fullmatch(each) is None:
+            raise SmtpError(f"{each!r} is not a media type (type/subtype)")
+    for each in types:
         # RFC 2046: these hold parts of their own, never a file in base64.
-        raise SmtpError(
-            f"{attachment.content_type!r} is no type of a file: multipart/… and message/… are not"
-        )
-    if _NOT_IN_A_NAME.search(attachment.name) is not None:
-        raise SmtpError(
-            f"{attachment.name!r} is not a file name: it has a control character or an "
-            "unpaired surrogate"
-        )
+        if each.lower().startswith(("multipart/", "message/")):
+            raise SmtpError(f"{each!r} is no type of a file: multipart/… and message/… are not")
 
 
 def _answers(refused: Mapping[str, tuple[int, bytes]]) -> dict[str, str]:
@@ -328,9 +412,35 @@ def _answers(refused: Mapping[str, tuple[int, bytes]]) -> dict[str, str]:
     }
 
 
+def _whole(text: str, errors: str = "replace") -> str:
+    """`text` with each half of a UTF-16 pair as U+FFFD, what JavaScript sends,
+    or left out with `errors="ignore"`."""
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", errors)
+
+
+def _clean(name: str) -> str:
+    """`name` without what a name never holds: noise and halves of pairs."""
+    # Halves first: a dropped control between two of them would join them.
+    return _plain(_whole(name, "ignore"))
+
+
+def _plain(text: str) -> str:
+    """`text` without noise nor the start of an encoded word."""
+    return _WORD_START.sub("=", _NOISE.sub("", text))
+
+
+def _named(item: str) -> str:
+    """`item` with its display name clean. The address after the last `<`
+    stays as written: a character left out of it would name another mailbox."""
+    name, bracket, address = item.rpartition("<")
+    name = _NAME_WORD_START.sub("=", _clean(name))
+    return f"{_NAME_SPACES.sub(' ', name).lstrip(' ')}{bracket}{address}"
+
+
 def _item(item: str) -> re.Match[str]:
     """`item` read: one address, alone or after a display name."""
-    found = _ITEM.fullmatch(item)
+    # Half of a UTF-16 pair would change the address it stands in.
+    found = _ITEM.fullmatch(item) if _whole(item) == item else None
     if found is None:
         raise SmtpError(f"{item!r} is not one address (a@example.com or Name <a@example.com>)")
     return found
@@ -348,7 +458,7 @@ def _header(item: str) -> str:
     """`item` for a header: as written, its display name quoted when it has
     a special character. A plain name has no quote nor backslash to escape."""
     found = _item(item)
-    name = (found["name"] or "").strip()
+    name = (found["name"] or "").strip(" ")
     if name.startswith('"') or _SPECIALS.search(name) is None:
         return item
     return f'"{name}" <{found["address"]}>'

@@ -97,7 +97,8 @@ def server() -> Iterator[Server]:
             pass
 
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    # shutdown waits for the next poll: 0.5 s by default, at the end of each test.
+    thread = threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     yield Server(httpd.server_address[1], routes, seen)
     httpd.shutdown()

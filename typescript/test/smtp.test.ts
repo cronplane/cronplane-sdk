@@ -31,6 +31,18 @@ function between(text: string, open: string, close: string): string {
   return text.split(open)[1]?.split(close)[0] ?? "";
 }
 
+/**
+ * The bytes read where the slow server stops: far apart, as Bun 1.3 lets a
+ * client write about 5 MB before it waits.
+ */
+const SLOW_MARKS = [1e6, 12e6];
+/** What ends a line for Python's `str.splitlines`. */
+const LINE_BREAKS = ["\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"];
+/** What a subject, a display name or a file name loses: line breaks, and the controls of C0, DEL and C1 at their edges. */
+const NOISE = [...LINE_BREAKS, "\x00", "\t", "\x1f", "\x7f", "\x80", "\x9f"];
+/** Halves of UTF-16 pairs: the first, the second, and two that a control splits. */
+const HALF_PAIRS = ["\ud800", "\udc00", "\ud83d\x00\ude00"];
+
 /** The text of the part of `type` of a message the client wrote. */
 function partOf(raw: string, type: string): string {
   const body = raw.split(`Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n`)[1] ?? "";
@@ -134,8 +146,18 @@ class Mailbox {
   offers: string[] = [];
   /** The first line of its answer to EHLO: its name. */
   name = "local";
-  /** It sends its greeting in two pieces. */
-  stutters = false;
+  /** The bytes of its greeting it sends alone, then the rest; 0 for one piece. */
+  stutters = 0;
+  /** The encoding of its greeting. */
+  encoding: "utf8" | "latin1" = "utf8";
+  /** Stops reading 700 ms at each of `SLOW_MARKS`. */
+  slowly = false;
+  /** Stops reading once the message starts. */
+  stalls = false;
+  /** Closes the connection once the message starts. */
+  drops = false;
+  /** Once it stops reading, writes 200 short lines of answer. */
+  chatters = false;
   /** The name each client gave after EHLO. */
   readonly hellos: string[] = [];
   /** Each MAIL command, whole. */
@@ -144,6 +166,8 @@ class Mailbox {
   readonly servernames: (string | false | null)[] = [];
   /** The recipients it refuses, with `550 no such user`. */
   readonly refused = new Set<string>();
+  /** Its answer to a refused recipient. */
+  refusal = "550 no such user";
   /** The answer to each of these commands, in the place of the usual one. */
   readonly answers = new Map<string, string>();
   readonly commands: string[] = [];
@@ -239,12 +263,30 @@ class Mailbox {
           socket.destroy();
         } else if (forced === "reset") {
           socket.resetAndDestroy();
+        } else if (forced === "endless") {
+          socket.write("a".repeat(20_000));
+        } else if (forced.startsWith("trickle:")) {
+          // Ten lines at a time, 5 ms apart: the client reads each batch before the next.
+          const lines = forced.slice("trickle:".length).split("\r\n");
+          lines.forEach((_line, index) => {
+            if (index % 10 === 0) {
+              setTimeout(() => socket.write(`${lines.slice(index, index + 10).join("\r\n")}\r\n`), index / 2);
+            }
+          });
+        } else if (forced.startsWith("split:")) {
+          // In two writes, cut inside the first character of more than one byte.
+          const bytes = Buffer.from(`${forced.slice("split:".length)}\r\n`, "utf8");
+          const cut = bytes.findIndex((byte) => byte >= 0x80) + 1;
+          socket.write(bytes.subarray(0, cut));
+          setTimeout(() => socket.write(bytes.subarray(cut)), 50);
         } else if (forced !== "silence") {
           say(forced);
         }
       } else if (verb === "EHLO") {
         this.hellos.push(line.split(" ")[1] ?? "");
         say([`250-${this.name}`, ...this.offers.map((extension) => `250-${extension}`), "250 HELP"].join("\r\n"));
+      } else if (verb === "HELO") {
+        say(`250 ${this.name}`);
       } else if (verb === "STARTTLS") {
         say("220 go ahead");
         socket.removeAllListeners("data");
@@ -266,7 +308,7 @@ class Mailbox {
       } else if (verb === "RCPT") {
         const recipient = between(line, "<", ">");
         if (this.refused.has(recipient)) {
-          say("550 no such user");
+          say(this.refusal);
         } else {
           to.push(recipient);
           say("250 ok");
@@ -278,16 +320,32 @@ class Mailbox {
         say(verb === "QUIT" ? "221 bye" : "502 not implemented");
       }
     };
+    let read = 0;
     socket.on("data", (chunk: Uint8Array) => {
       const lines = (pending + Buffer.from(chunk).toString("utf8")).split("\r\n");
       pending = lines.pop() ?? "";
       lines.forEach(take);
+      if (data !== undefined && this.drops) {
+        socket.destroy();
+      } else if (data !== undefined && this.stalls) {
+        socket.pause();
+        if (this.chatters) {
+          this.chatters = false;
+          socket.write("250-x\r\n".repeat(200));
+        }
+      } else if (data !== undefined && this.slowly && SLOW_MARKS.some((mark) => read < mark && read + chunk.length >= mark)) {
+        socket.pause();
+        setTimeout(() => socket.resume(), 700);
+      }
+      read += chunk.length;
     });
-    if (greets && this.stutters) {
-      socket.write("22");
-      setTimeout(() => { socket.write("0 local\r\n"); }, 50);
+    const greeting = this.answers.get("GREETING") ?? "220 local";
+    if (greets && this.stutters > 0) {
+      const line = `${greeting}\r\n`;
+      socket.write(line.slice(0, this.stutters), this.encoding);
+      setTimeout(() => { socket.write(line.slice(this.stutters), this.encoding); }, 50);
     } else if (greets) {
-      say(this.answers.get("GREETING") ?? "220 local");
+      socket.write(`${greeting}\r\n`, this.encoding);
     }
   }
 
@@ -379,9 +437,9 @@ describe("the SMTP client", () => {
 
   test("the certificate of the server is verified", async () => {
     box.offers = ["STARTTLS"];
-    await rejects(far().send(box.url("relay.test"), MESSAGE), /^relay\.test:\d+: Error: TLS: /);
+    await rejects(far().send(box.url("relay.test"), MESSAGE), /^relay\.test:\d+: TLS: /);
     const other = far({ caFile: join(folder, "cert.pem"), resolve: resolver({ "other.test": ["203.0.113.6"] }) });
-    await rejects(other.send(box.url("other.test"), MESSAGE), /^other\.test:\d+: Error: TLS: /);
+    await rejects(other.send(box.url("other.test"), MESSAGE), /^other\.test:\d+: TLS: /);
     expect(box.commands).toEqual(["EHLO", "STARTTLS", "EHLO", "STARTTLS"]);
     expect(box.messages).toEqual([]);
   });
@@ -397,8 +455,8 @@ describe("the SMTP client", () => {
     const url = `smtps://relay.test:${String(box.tlsPort)}`;
     await far({ caFile: join(folder, "cert.pem") }).send(url, MESSAGE);
     expect(box.commands).toEqual(["EHLO", "MAIL", "RCPT", "RCPT", "DATA", "QUIT"]);
-    await rejects(far().send(url, MESSAGE), /^relay\.test:\d+: no connection \(203\.0\.113\.5: Error: TLS: /);
-    await rejects(near().send(`smtps://127.0.0.1:${String(box.port)}`, MESSAGE), /no connection \(127\.0\.0\.1: Error: TLS: /);
+    await rejects(far().send(url, MESSAGE), /^relay\.test:\d+: no connection \(203\.0\.113\.5: TLS: /);
+    await rejects(near().send(`smtps://127.0.0.1:${String(box.port)}`, MESSAGE), /no connection \(127\.0\.0\.1: TLS: /);
     expect(box.messages.length).toBe(1);
   });
 
@@ -415,6 +473,81 @@ describe("the SMTP client", () => {
     box.answers.set("AUTH", "535 bad credentials");
     await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), new SmtpError("AUTH PLAIN: the server answered 535 bad credentials"));
     expect(box.messages).toEqual([]);
+  });
+
+  // An encoded word of `a`, CR, LF, `B`, and the text left of it.
+  const word = "=?utf-8?B?YQ0KQg==?=";
+  const plainWord = "=utf-8?B?YQ0KQg===";
+  test.each([
+    [word, plainWord],
+    [`${word} ${word}`, `${plainWord} ${plainWord}`],
+    ["=\x00?utf-8?B?YQ0KQg==?=", plainWord],
+    ["=??utf-8?B?YQ0KQg==?=", plainWord],
+    ["Rates = ? or ?= x", "Rates = ? or ?= x"],
+  ])("an encoded word that a flow writes is plain text: %j", async (written, read) => {
+    await near().send(box.url(), {
+      ...MESSAGE,
+      sender: `${written} <flows@example.com>`,
+      subject: written,
+      attachments: [{ name: written, contentType: "text/csv", content: Buffer.from("a") }],
+    });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(raw).toContain(`From: ${read} <flows@example.com>\r\n`);
+    expect(raw).toContain(`Subject: ${read}\r\n`);
+    expect(raw).toContain(`filename="${read}"\r\n`);
+  });
+
+  test.each([
+    ['"\u00e9 =\\?utf-8?B?YQ0KQg==?="', `=?utf-8?B?${Buffer.from("\u00e9 =utf-8?B?YQ0KQg===").toString("base64")}?=`],
+    ['"\\=\\?utf-8?Q?evil=40x.com?="', '"\\=utf-8?Q?evil=40x.com?="'],
+    ['"=\\??\\?utf-8?Q?x?="', '"=utf-8?Q?x?="'],
+    // A backslash escaped, then a question mark: no start of a word.
+    ['"=\\\\?utf-8?Q?x?="', '"=\\\\?utf-8?Q?x?="'],
+  ])("a quoted name holds no encoded word with its question mark escaped: %s", async (written, sent) => {
+    await near().send(box.url(), { ...MESSAGE, sender: `${written} <flows@example.com>` });
+    expect(box.messages[0]?.raw).toContain(`From: ${sent} <flows@example.com>\r\n`);
+  });
+
+  test.each([
+    [`a${" ".repeat(200)}b`, `a${" ".repeat(200)}b`, "a b", "a b"],
+    ["  a  b  ", "  a  b  ", "a b", "a b"],
+    ["X a  b X", "X a  b X", "X a b X", "X a b X"],
+    ["", "X: a  b X", "", '"X: a b X"'],
+    ["", "\u00a0a:  b\u00a0", "", "=?utf-8?B?wqBhOiBiwqA=?="],
+    ["\u00a0a  b\u00a0", "\u00a0a  b\u00a0", "=?utf-8?B?wqBhIGLCoA==?=", "=?utf-8?B?wqBhIGLCoA==?="],
+    ["a  \\  b", `"a${"\\ ".repeat(200)}b"`, "a \\ b", '"a\\ b"'],
+    ["", `"a${" ".repeat(200)}\\\\  b"`, "", '"a \\\\ b"'],
+  ])("a run of spaces of a subject or a name is one space: %j, %j", async (subject, name, subjectSent, nameSent) => {
+    await near().send(box.url(), {
+      ...MESSAGE,
+      sender: `${name} <flows@example.com>`,
+      subject,
+      attachments: [{ name: "a  b.csv", contentType: "text/csv", content: Buffer.from("a") }],
+    });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(raw).toContain(`From: ${nameSent} <flows@example.com>\r\n`);
+    expect(raw).toContain(`Subject: ${subjectSent}\r\n`);
+    expect(raw).toContain('filename="a  b.csv"\r\n');
+  });
+
+  const noType = { name: "a.txt", contentType: "text", content: Buffer.from("a") };
+  const holder = { name: "b.eml", contentType: "message/rfc822", content: Buffer.from("b") };
+  test.each([
+    [{ to: [], sender: "no sender" }, "a message has one recipient at least"],
+    [{ sender: "no sender", to: ["no to"] }, '"no sender" is not one address'],
+    [{ to: ["no to"], cc: ["no cc"] }, '"no to" is not one address'],
+    [{ cc: ["no cc"], bcc: ["no bcc"] }, '"no cc" is not one address'],
+    [{ bcc: ["no bcc"], replyTo: "no reply" }, '"no bcc" is not one address'],
+    [{ bcc: ["no bcc"], attachments: [noType] }, '"no bcc" is not one address'],
+    [{ replyTo: "no reply", attachments: [noType] }, '"no reply" is not one address'],
+    [{ attachments: [holder, noType] }, '"text" is not a media type'],
+    [{ attachments: [holder], text: undefined }, '"message/rfc822" is no type of a file'],
+  ])("of two faults of a message the error tells the first: %j", async (parts, first) => {
+    const said = await near()
+      .send(box.url(), { ...MESSAGE, ...parts } as Message)
+      .then(() => "sent", (e: unknown) => (e instanceof SmtpError ? e.message : `not an SmtpError: ${String(e)}`));
+    expect(said).toStartWith(first);
+    expect(box.commands).toEqual([]);
   });
 
   test("the rules of the step and of the worker apply before any connection", async () => {
@@ -437,12 +570,12 @@ describe("the SMTP client", () => {
       new SmtpError("the server refused every recipient: ops@example.com (550 no such user), dev@example.com (550 no such user)"),
     );
     box.answers.set("RCPT", "hello there");
-    await rejects(near().send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: Error: not an SMTP answer: "hello there"/);
+    await rejects(near().send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: not an SMTP answer: "hello there"/);
     box.answers.set("RCPT", "close");
-    await rejects(near().send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: Error: the server closed the connection/);
+    await rejects(near().send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: the server closed the connection/);
     box.answers.set("RCPT", "silence");
     const hasty = new SmtpClient(Egress.Any, { timeout: 100 });
-    await rejects(hasty.send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: Error: no answer within 100 ms/);
+    await rejects(hasty.send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: no answer within 100 ms/);
     expect(box.messages).toEqual([]);
   });
 
@@ -455,12 +588,19 @@ describe("the SMTP client", () => {
     await rejects(near().send(url, MESSAGE), why);
   });
 
-  test("a message has a recipient, addresses and a subject of one line", async () => {
+  test("a message has a recipient and addresses", async () => {
     await rejects(near().send(box.url(), { ...MESSAGE, to: [] }), /one recipient at least/);
     await rejects(near().send(box.url(), { ...MESSAGE, to: ["ops@example.com>\r\nRCPT TO:<all@example.com"] }), /is not one address/);
     await rejects(near().send(box.url(), { ...MESSAGE, sender: "flows" }), /"flows" is not one address/);
-    await rejects(near().send(box.url(), { ...MESSAGE, subject: "Rates\r\nBcc: all@example.com" }), /not one line: its subject/);
     expect(box.commands).toEqual([]);
+  });
+
+  test("a subject adds no header", async () => {
+    await near().send(box.url(), { ...MESSAGE, to: ["ops@example.com"], subject: "Rates\r\nBcc: all@example.com" });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(box.messages[0]?.to).toEqual(["ops@example.com"]);
+    expect(subjectOf(raw)).toBe("RatesBcc: all@example.com");
+    expect(leaves(raw)[0]?.headers.has("bcc")).toBe(false);
   });
 
   test("the default ports are those of submission", async () => {
@@ -603,6 +743,17 @@ describe("the SMTP client", () => {
     ]);
   });
 
+  test("a refusal of several lines is given back whole", async () => {
+    box.refused.add("gone@example.com");
+    box.refusal = "550-5.1.1 no such user\r\n550 see https://example.com/help";
+    const sent = await near().send(box.url(), { ...MESSAGE, to: ["ops@example.com", "gone@example.com"] });
+    expect(sent.refused).toEqual({ "gone@example.com": "550 5.1.1 no such user\nsee https://example.com/help" });
+    await rejects(
+      near().send(box.url(), { ...MESSAGE, to: ["gone@example.com"] }),
+      new SmtpError("the server refused every recipient: gone@example.com (550 5.1.1 no such user\nsee https://example.com/help)"),
+    );
+  });
+
   test("a refused recipient with a display name is given back by its address", async () => {
     box.refused.add("gone@example.com");
     const sent = await near().send(box.url(), { ...MESSAGE, to: ["ops@example.com", "Gone <gone@example.com>"] });
@@ -629,12 +780,20 @@ describe("the SMTP client", () => {
     "c@example.com\x00",
     "a(b)@example.com",
     'a"b@example.com',
+    "a\x85b@example.com",
+    "a\ufeffb@example.com",
+    "a\udc00b@example.com",
+    "\ud800a@example.com",
     "group:a@example.com",
     "Ops <group:a@example.com>",
     "a@example.com:",
     "a@[IPv6:2001:db8::1]",
     "a\\b@example.com",
+    "a\x80@example.com",
+    "a@\x9fexample.com",
     "Ops <a@example.com\\>",
+    "=?utf-8?B?YQ0KQg==?=@example.com",
+    "Ops <a@=?utf-8?Q?x?=>",
   ])(
     "an item that is not one address is refused before any connection: %j",
     async (item) => {
@@ -650,6 +809,63 @@ describe("the SMTP client", () => {
     await near().send(box.url(), { ...MESSAGE, to: ['"Smith, Bob" <bob@example.com>'] });
     expect(box.messages[0]?.to).toEqual(["bob@example.com"]);
     expect(leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("to")).toBe('"Smith, Bob" <bob@example.com>');
+  });
+
+  test("halves of a pair that a dropped control separates stay apart in a subject", async () => {
+    await near().send(box.url(), { ...MESSAGE, subject: "Taux\ud83d\x00\ude00Q4" });
+    expect(subjectOf(box.messages[0]?.raw ?? "")).toBe("Taux\ufffd\ufffdQ4");
+  });
+
+  test.each(NOISE)("a subject arrives without its controls and line breaks: %j", async (noise) => {
+    await near().send(box.url(), { ...MESSAGE, subject: `Taux${noise}Q4` });
+    expect(subjectOf(box.messages[0]?.raw ?? "")).toBe("TauxQ4");
+  });
+
+  test("a whole UTF-16 pair goes in a display name", async () => {
+    await near().send(box.url(), { ...MESSAGE, to: ["Équipe 📈 <ops@example.com>"] });
+    expect(box.messages[0]?.to).toEqual(["ops@example.com"]);
+  });
+
+  test("half of a UTF-16 pair in the subject or a body arrives as the replacement character", async () => {
+    await near().send(box.url(), { ...MESSAGE, subject: "Taux\ud800Q4", text: "a\udc00b", html: "<p>c\ud83dd</p>" });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(subjectOf(raw)).toBe("Taux\ufffdQ4");
+    expect(partOf(raw, "text/plain")).toBe("a\ufffdb");
+    expect(partOf(raw, "text/html")).toBe("<p>c\ufffdd</p>");
+  });
+
+  test.each(
+    [...NOISE, ...HALF_PAIRS].flatMap((noise) => [
+      [`Ann${noise}Lee`, "AnnLee <a@example.com>"],
+      [`"Ann${noise}Lee"`, '"AnnLee" <a@example.com>'],
+      [`"AnnLee" ${noise}`, '"AnnLee" <a@example.com>'],
+    ]),
+  )("a display name arrives without its controls, line breaks and half pairs: %j", async (name, header) => {
+    await near().send(box.url(), { ...MESSAGE, to: [`${name} <a@example.com>`] });
+    expect(box.messages[0]?.to).toEqual(["a@example.com"]);
+    expect(leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("to")?.replaceAll(/ +/g, " ")).toBe(header);
+  });
+
+  test("a quoted display name with an angle bracket arrives clean as a whole", async () => {
+    await near().send(box.url(), { ...MESSAGE, to: ['"Ann<\x00Lee" <a@example.com>'] });
+    expect(leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("to")).toBe('"Ann<Lee" <a@example.com>');
+  });
+
+  test.each([
+    ["sender", "from"],
+    ["to", "to"],
+    ["cc", "cc"],
+    ["bcc", undefined],
+    ["replyTo", "reply-to"],
+  ])("a display name arrives cleaned in any part: %s", async (field, header) => {
+    const item = "Ann\u2028\x00\ud800Lee <a@example.com>";
+    const one = field === "sender" || field === "replyTo";
+    await near().send(box.url(), { ...MESSAGE, to: ["ops@example.com"], [field]: one ? item : [item] });
+    const kept = box.messages[0];
+    expect([kept?.from, ...(kept?.to ?? [])].includes("a@example.com")).toBe(field !== "replyTo");
+    if (header !== undefined) {
+      expect(leaves(kept?.raw ?? "")[0]?.headers.get(header)).toBe("AnnLee <a@example.com>");
+    }
   });
 
   test.each(["sender", "to", "cc", "bcc", "replyTo"])("every address of a message is one address: %s", async (field) => {
@@ -700,6 +916,14 @@ describe("the SMTP client", () => {
     expect(box.messages[0]?.raw).toContain('Content-Disposition: attachment; filename="rates.csv"\r\n');
   });
 
+  test.each(["a", "\u00e9\r\nb", "a\rb\n", "a\n\n", "", "a\u2028b"])("a body arrives as the flow wrote it: %j", async (body) => {
+    await near().send(box.url(), { ...MESSAGE, text: body, html: body });
+    await near().send(box.url(), { sender: MESSAGE.sender, to: MESSAGE.to, subject: MESSAGE.subject, html: body });
+    const sent = box.messages.flatMap(({ raw }) => leaves(raw));
+    expect(sent.map((leaf) => leaf.headers.get("content-type")?.split(";")[0])).toEqual(["text/plain", "text/html", "text/html"]);
+    expect(sent.map((leaf) => leaf.body.toString("utf8"))).toEqual([body, body, body]);
+  });
+
   test("an empty text and an empty file arrive empty", async () => {
     await near().send(box.url(), {
       ...MESSAGE,
@@ -730,22 +954,22 @@ describe("the SMTP client", () => {
   });
 
   test("an answer that arrives in pieces is read whole", async () => {
-    box.stutters = true;
+    box.stutters = 2;
     await near().send(box.url(), MESSAGE);
     expect(box.messages.length).toBe(1);
   });
 
   test("a connection the server resets is an error that says so", async () => {
     box.answers.set("RCPT", "reset");
-    const said = TELLS_FAILURES ? /: Error: .*ECONNRESET/ : /: Error: the server closed the connection$/;
+    const said = TELLS_FAILURES ? /: .*ECONNRESET/ : /: the server closed the connection$/;
     await rejects(near().send(box.url(), MESSAGE), said);
   });
 
   test("an answer is SMTP only when its line starts with the code, and an error shows 80 characters of it", async () => {
     box.answers.set("RCPT", "hello 250 ok");
-    await rejects(near().send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: Error: not an SMTP answer: "hello 250 ok"$/);
+    await rejects(near().send(box.url(), MESSAGE), /^127\.0\.0\.1:\d+: not an SMTP answer: "hello 250 ok"$/);
     box.answers.set("RCPT", `hello ${"x".repeat(100)}`);
-    await rejects(near().send(box.url(), MESSAGE), /: Error: not an SMTP answer: "hello x{74}"$/);
+    await rejects(near().send(box.url(), MESSAGE), /: not an SMTP answer: "hello x{74}"$/);
   });
 
   test("the first line of the answer to EHLO names the server and offers nothing", async () => {
@@ -787,7 +1011,7 @@ describe("the SMTP client", () => {
     try {
       await rejects(
         far({ timeout: 100 }).send(`smtps://relay.test:${String(port)}`, MESSAGE),
-        new SmtpError(`relay.test:${String(port)}: no connection (203.0.113.5: Error: TLS: Error: no TLS session within 100 ms)`),
+        new SmtpError(`relay.test:${String(port)}: no connection (203.0.113.5: TLS: no TLS session within 100 ms)`),
       );
       await left;
     } finally {
@@ -802,7 +1026,7 @@ describe("the SMTP client", () => {
     box.offers = ["STARTTLS"];
     await rejects(far({ caFile: join(folder, "cert.pem") }).send(box.url("relay.test"), MESSAGE), /MAIL FROM/);
     await box.closed();
-    await rejects(far().send(`smtps://relay.test:${String(box.tlsPort)}`, MESSAGE), /Error: TLS: /);
+    await rejects(far().send(`smtps://relay.test:${String(box.tlsPort)}`, MESSAGE), /: TLS: /);
     await box.closed();
   });
 
@@ -833,6 +1057,7 @@ describe("the SMTP client", () => {
   test.each([
     '"Bob \\"the boss\\"" <bob@example.com>',
     '"Smith, Bob"<bob@example.com>',
+    '"Bob\\ Lee" <bob@example.com>',
   ])("a quoted name with escapes or without a space is one address: %j", async (item) => {
     await near().send(box.url(), { ...MESSAGE, to: [item] });
     expect(box.messages[0]?.to).toEqual(["bob@example.com"]);
@@ -886,16 +1111,15 @@ describe("the SMTP client", () => {
   const sending = (parts: Partial<Message> = {}): Promise<SentMessage> =>
     near().send(box.url(), { sender: "flows@example.com", to: ["ops@example.com"], subject: "T", text: "x", ...parts });
 
-  test.each(['x"\r\nBcc: e@example.com', "a\x00.csv", "a\t.csv", "a\x1f.csv", "a\x7f.csv", "a\x9f.csv", "\ud800.csv", "a\udc00.csv"])(
-    "an attachment name with a control character or a lone surrogate is refused: %j",
-    async (name) => {
-      await rejects(
-        sending({ attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] }),
-        new SmtpError(`${JSON.stringify(name)} is not a file name: it has a control character or an unpaired surrogate`),
-      );
-      expect(box.commands).toEqual([]);
-    },
-  );
+  test.each([
+    ['x"\r\nBcc: e@example.com', 'x"Bcc: e@example.com'],
+    ...NOISE.map((noise) => [`a${noise}.csv`, "a.csv"]),
+    ...HALF_PAIRS.map((half) => [`a${half}.csv`, "a.csv"]),
+  ])("an attachment name arrives without its controls, line breaks and half pairs: %j", async (name, sent) => {
+    await sending({ attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] });
+    expect(attachmentsOf(box.messages[0]?.raw ?? "").map((attachment) => attachment.name)).toEqual([sent]);
+    expect(box.messages[0]?.to).toEqual(["ops@example.com"]);
+  });
 
   test.each(["a b.csv", "a b.csv", "\u{1f600}.csv"])("an attachment name of printable characters goes: %j", async (name) => {
     await sending({ attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] });
@@ -925,6 +1149,107 @@ describe("the SMTP client", () => {
     const from = leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("from") ?? "";
     const words = from.slice(0, from.lastIndexOf(" <")).split(" ").map((word) => Buffer.from(between(word, "=?utf-8?B?", "?="), "base64").toString("utf8"));
     expect([words.join(""), from.slice(from.lastIndexOf(" <") + 1)]).toEqual(["Équipe: Données", "<data@example.com>"]);
+  });
+
+  test.each([
+    ['"René" <data@example.com>', "René"],
+    ['"Café, Inc" <data@example.com>', "Café, Inc"],
+    ['"Ren\\"é" <data@example.com>', 'Ren"é'],
+  ])("a quoted display name with accents arrives without its quotes: %s", async (sender, name) => {
+    await sending({ sender });
+    const from = leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("from") ?? "";
+    const words = from.slice(0, from.lastIndexOf(" <")).split(" ").map((word) => Buffer.from(between(word, "=?utf-8?B?", "?="), "base64").toString("utf8"));
+    expect([words.join(""), from.slice(from.lastIndexOf(" <") + 1)]).toEqual([name, "<data@example.com>"]);
+  });
+
+  test.each(["close", "silence", "500 no"])("a message the server took is sent, whatever QUIT gets: %s", async (answer) => {
+    box.answers.set("QUIT", answer);
+    const sent = await new SmtpClient(Egress.Any, { timeout: 200 }).send(box.url(), MESSAGE);
+    expect(sent.messageId).toMatch(/^<.+@example\.com>$/);
+    expect([box.messages.length, box.commands.at(-1)]).toEqual([1, "QUIT"]);
+  });
+
+  /** A message of about 16 MB once in base64: well over what the system holds for a socket. */
+  const large = { ...MESSAGE, attachments: [{ name: "big.bin", contentType: "application/octet-stream", content: Buffer.alloc(12_000_000, "a") }] };
+
+  test("a large message goes to a server that reads it slower than the timeout", async () => {
+    box.slowly = true;
+    // Each pause within the timeout of 1 s, the two over it.
+    await new SmtpClient(Egress.Any, { timeout: 1000 }).send(box.url(), large);
+    expect(box.messages.length).toBe(1);
+  }, 20_000);
+
+  test("a server that reads nothing of the message fails the sending within the timeout", async () => {
+    box.stalls = true;
+    await rejects(new SmtpClient(Egress.Any, { timeout: 500 }).send(box.url(), large), /^127\.0\.0\.1:\d+: the server read nothing within 500 ms$/);
+  }, 20_000);
+
+  test("a server that answers over 100 lines while the client sends fails the sending at once", async () => {
+    box.stalls = true;
+    box.chatters = true;
+    await rejects(new SmtpClient(Egress.Any, { timeout: 5000 }).send(box.url(), large), /^127\.0\.0\.1:\d+: not an SMTP answer: over 100 lines$/);
+  }, 20_000);
+
+  test("a server that closes the connection during the message fails the sending", async () => {
+    box.drops = true;
+    // The system says it as the pipe broken, the connection reset or closed, by when it saw it.
+    await rejects(near().send(box.url(), large), /^127\.0\.0\.1:\d+: (write EPIPE|.*ECONNRESET.*|the server closed the connection)$/);
+  }, 20_000);
+
+  test("an answer line of 8,192 bytes with its CRLF goes, one more is no SMTP answer", async () => {
+    box.answers.set("EHLO", `250 ${"é".repeat(4093)}`);
+    await sending();
+    box.answers.set("EHLO", `250 ${"é".repeat(4093)}a`);
+    await rejects(sending(), /^127\.0\.0\.1:\d+: not an SMTP answer: a line over 8192 bytes$/);
+  });
+
+  test("an answer line of 8,192 bytes cut between its CR and its LF goes", async () => {
+    box.answers.set("GREETING", `220 ${"x".repeat(8186)}`);
+    box.stutters = 8191;
+    await sending();
+    expect(box.messages.length).toBe(1);
+  });
+
+  test("an answer line of 8,192 bytes that are no UTF-8 goes, one more is no SMTP answer", async () => {
+    box.encoding = "latin1";
+    box.answers.set("GREETING", `220 ${"\u00e9".repeat(8186)}`);
+    await sending();
+    expect(box.messages.length).toBe(1);
+    box.answers.set("GREETING", `220 ${"\u00e9".repeat(8187)}`);
+    await rejects(sending(), /^127\.0\.0\.1:\d+: not an SMTP answer: a line over 8192 bytes$/);
+  });
+
+  test("a line that never ends is no SMTP answer", async () => {
+    box.answers.set("EHLO", "endless");
+    await rejects(sending(), /^127\.0\.0\.1:\d+: not an SMTP answer: a line over 8192 bytes$/);
+  });
+
+  test("an answer of 100 lines goes, one of 101 is no SMTP answer", async () => {
+    const answer = (lines: number): string => [...Array.from({ length: lines - 1 }, () => "250-x"), "250 HELP"].join("\r\n");
+    box.answers.set("EHLO", answer(100));
+    await sending();
+    box.answers.set("EHLO", answer(101));
+    await rejects(sending(), /^127\.0\.0\.1:\d+: not an SMTP answer: over 100 lines$/);
+    box.answers.set("EHLO", `trickle:${answer(101)}`);
+    await rejects(sending(), /^127\.0\.0\.1:\d+: not an SMTP answer: over 100 lines$/);
+  });
+
+  test("an answer cut inside a character arrives whole", async () => {
+    box.answers.set("RCPT", "split:550 café fermé");
+    await rejects(sending(), /^the server refused every recipient: ops@example\.com \(550 café fermé\)$/);
+  });
+
+  test("a server that refuses EHLO gets HELO and the message", async () => {
+    box.answers.set("EHLO", "502 not implemented");
+    await sending();
+    expect(box.commands.slice(0, 3)).toEqual(["EHLO", "HELO", "MAIL"]);
+    expect(box.messages.length).toBe(1);
+  });
+
+  test("a server that refuses EHLO offers neither STARTTLS nor a login", async () => {
+    box.answers.set("EHLO", "502 not implemented");
+    await rejects(far().send(box.url("relay.test"), MESSAGE), /^relay\.test:\d+ does not offer STARTTLS: /);
+    await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), /^127\.0\.0\.1: the server offers no way to log in/);
   });
 
   test("the message id is in the domain of the sender and names no machine", async () => {
@@ -1009,6 +1334,24 @@ describe("the SMTP client", () => {
     expect(box.messages[0]?.to).toEqual(["andré@example.com"]);
   });
 
+  test.each([
+    ["sender", "From"],
+    ["to", "To"],
+    ["cc", "Cc"],
+    ["bcc", undefined],
+    ["replyTo", "Reply-To"],
+  ] as const)("an address with accents in %s goes whole with SMTPUTF8", async (part, header) => {
+    box.offers = ["SMTPUTF8", "8BITMIME"];
+    const address = "andré@example.com";
+    await sending(part === "sender" || part === "replyTo" ? { [part]: address } : { [part]: [address] });
+    expect(box.mails[0]?.toUpperCase().split(" ").slice(2)).toContain("SMTPUTF8");
+    if (header === undefined) {
+      expect(box.messages[0]?.to).toContain(address);
+    } else {
+      expect(`\r\n${box.messages[0]?.raw ?? ""}`).toContain(`\r\n${header}: ${address}\r\n`);
+    }
+  });
+
   /** The lines of the Subject header of a message as sent. */
   const subjectLines = (raw: string): string[] => {
     const lines = (raw.split("\r\n\r\n")[0] ?? "").split("\r\n");
@@ -1018,6 +1361,25 @@ describe("the SMTP client", () => {
     return [lines[start] ?? "", ...(end === -1 ? after : after.slice(0, end))];
   };
 
+  test.each([
+    "flow d\u00e9j\u00e0 du \u00e9chou\u00e9, d\u00e9j\u00e0 : n\u00b0 \u00e9t\u00e9 r\u00e9sum\u00e9",
+    `Votre document https://example.com/${"a".repeat(45)} est pr\u00eat, d\u00e9j\u00e0 sign\u00e9`,
+    "sign\u00e9 \u00e9quipe sign\u00e9 \u00e9t\u00e9 d\u00e9j\u00e0 document \u00e0",
+    `${"\u{1f600} ".repeat(20)}fin`,
+  ])("a long text with accents keeps each of its spaces: %s", async (text) => {
+    await sending({ subject: text, sender: `"${text}" <flows@example.com>` });
+    const head = (box.messages[0]?.raw ?? "").split("\r\n\r\n")[0]?.replaceAll("\r\n ", " ").split("\r\n") ?? [];
+    const value = (name: string) => decodedHeader(head.find((line) => line.startsWith(name))?.slice(name.length) ?? "");
+    expect([value("Subject: "), value("From: ")]).toEqual([text, `${text} <flows@example.com>`]);
+  });
+
+  test("a header line is counted in bytes", async () => {
+    box.offers = ["SMTPUTF8", "8BITMIME"];
+    await sending({ to: [`${"\u00e9".repeat(492)}@example.com`] });
+    expect(box.messages.length).toBe(1);
+    await rejects(sending({ to: [`${"\u00e9".repeat(493)}@example.com`] }), new SmtpError("the message has a header line over 998 characters"));
+  });
+
   test("a header line of 78 characters stays whole and one more is folded", async () => {
     const words = `${Array.from({ length: 17 }, () => "mot").join(" ")}ab`;
     await sending({ subject: words });
@@ -1025,6 +1387,22 @@ describe("the SMTP client", () => {
     expect(subjectLines(box.messages[0]?.raw ?? "").map((line) => line.length)).toEqual([78]);
     const folded = subjectLines(box.messages[1]?.raw ?? "");
     expect([folded.length, folded.every((line) => line.length <= 78)]).toEqual([2, true]);
+  });
+
+  test.each([
+    [`${"a".repeat(30)} ${"b".repeat(30)} ${"c".repeat(30)}`, [`Subject: ${"a".repeat(30)} ${"b".repeat(30)}`, ` ${"c".repeat(30)}`]],
+    [`${"a".repeat(69)} c`, [`Subject: ${"a".repeat(69)}`, " c"]],
+    [`${"a".repeat(10)} ${"b".repeat(59)} c`, [`Subject: ${"a".repeat(10)}`, ` ${"b".repeat(59)} c`]],
+    [`\u00e9${"a".repeat(37)}`, ["Subject: =?utf-8?B?w6lhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh?="]],
+    [`\u00e9${"a".repeat(38)}`, ["Subject: =?utf-8?B?w6lhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh?=", " =?utf-8?B?YQ==?="]],
+  ])("a subject is cut at the last place that fits: %s", async (subject, lines) => {
+    await sending({ subject });
+    expect(subjectLines(box.messages[0]?.raw ?? "")).toEqual(lines);
+  });
+
+  test("a line with no space that fits is folded before the next one", async () => {
+    await sending({ sender: `${"N".repeat(90)} x y <flows@example.com>` });
+    expect(box.messages[0]?.raw).toStartWith(`From:\r\n ${"N".repeat(90)}\r\n x y <flows@example.com>\r\nTo: `);
   });
 
   test("a word of 77 characters goes as written and one of 78 is encoded", async () => {

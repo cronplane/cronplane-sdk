@@ -8,11 +8,13 @@ import email
 import email.policy
 import ipaddress
 import re
+import smtplib
 import socket
 import socketserver
 import ssl
 import subprocess
 import threading
+import time
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -30,6 +32,21 @@ from cronplane_actions import (
     SmtpError,
 )
 from cronplane_actions._network import IpAddress
+from cronplane_actions._smtp import _Pinned  # pyright: ignore[reportPrivateUsage] # a state no public path reaches
+
+# What ends a line for `str.splitlines`.
+LINE_BREAKS = ["\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"]
+# What a subject, a display name or a file name loses: line breaks, and the
+# controls of C0, DEL and C1 at their edges.
+NOISE = [*LINE_BREAKS, "\x00", "\t", "\x1f", "\x7f", "\x80", "\x9f"]
+# Halves of UTF-16 pairs: the first, the second, and two that a control splits.
+HALF_PAIRS = ["\ud800", "\udc00", "\ud83d\x00\ude00"]
+
+
+def parsed(raw: bytes) -> EmailMessage:
+    message = email.message_from_bytes(raw, policy=email.policy.default)
+    assert isinstance(message, EmailMessage)
+    return message
 
 
 @dataclass
@@ -43,20 +60,38 @@ class Mailbox:
     refused: set[str] = field(default_factory=set[str])
     #: Its answer to a refused recipient.
     refusal: bytes = b"550 no such user"
+    #: Reads the first 5 MB of a message in 2 s, the rest at once.
+    slowly: bool = False
+    #: Stops reading once the message starts.
+    stalls: bool = False
+    #: Closes the connection once the message starts.
+    drops: bool = False
+    #: Greets with a line that never ends, and keeps the connection open.
+    endless: bool = False
+    #: Its answer to QUIT; None closes the connection without one.
+    bye: bytes | None = b"221 bye"
     commands: list[str] = field(default_factory=list[str])
     #: The name each client gave after EHLO.
     hellos: list[str] = field(default_factory=list[str])
     #: Each MAIL command, whole.
     mails: list[str] = field(default_factory=list[str])
-    messages: list[tuple[str, list[str], EmailMessage]] = field(
-        default_factory=list[tuple[str, list[str], EmailMessage]]
-    )
+    #: The sender and the recipients of each message.
+    envelopes: list[tuple[str, list[str]]] = field(default_factory=list[tuple[str, list[str]]])
     #: Each message as the server received it, line ends included.
     raw: list[bytes] = field(default_factory=list[bytes])
     #: Its certificate: STARTTLS goes on in TLS with it, else the server stops.
     tls: ssl.SSLContext | None = None
     #: TLS from the first byte (smtps), with `tls`.
     implicit_tls: bool = False
+
+    @property
+    def messages(self) -> list[tuple[str, list[str], EmailMessage]]:
+        """Each message with its envelope, parsed when a test reads it: a parse
+        in the server thread delays its answer past a short timeout."""
+        return [
+            (sender, recipients, parsed(raw))
+            for (sender, recipients), raw in zip(self.envelopes, self.raw, strict=True)
+        ]
 
     def url(self, host: str = "127.0.0.1", credentials: str = "") -> str:
         return f"smtp://{credentials}{host}:{self.port}"
@@ -75,7 +110,10 @@ def mailbox() -> Iterator[Mailbox]:
             with contextlib.suppress(ConnectionError, ssl.SSLError):
                 if box.implicit_tls:
                     self.secure()
-                self.talk()
+                if box.endless:
+                    self.ramble()
+                else:
+                    self.talk()
 
         def secure(self) -> None:
             assert box.tls is not None
@@ -85,13 +123,40 @@ def mailbox() -> Iterator[Mailbox]:
 
         def keep(self, sender: str, recipients: list[str]) -> None:
             lines: list[bytes] = []
+            read = 0
             while (part := self.rfile.readline()) != b".\r\n":
+                if box.drops:
+                    self.connection.shutdown(socket.SHUT_RDWR)
+                    raise ConnectionError
+                if box.stalls:
+                    time.sleep(3)
+                    raise ConnectionError
+                if (
+                    box.slowly
+                    and read < 5_000_000
+                    and (read + len(part)) // 1_000_000 > read // 1_000_000
+                ):
+                    time.sleep(0.4)
+                read += len(part)
                 lines.append(part)
             raw = b"".join(lines)
-            parsed = email.message_from_bytes(raw, policy=email.policy.default)
-            assert isinstance(parsed, EmailMessage)
-            box.messages.append((sender, recipients, parsed))
+            box.envelopes.append((sender, recipients))
             box.raw.append(raw)
+
+        def hello(self, line: str) -> None:
+            box.hellos.append(line.partition(" ")[2])
+            self.say("250-local")
+            for extension in box.offers:
+                self.say(f"250-{extension}")
+            self.say("250 HELP")
+
+        def quit(self) -> None:
+            if box.bye is not None:
+                self.wfile.write(box.bye + b"\r\n")
+
+        def ramble(self) -> None:
+            self.wfile.write(b"220 " + b"a" * 20_000)
+            self.rfile.read()
 
         def talk(self) -> None:
             self.say("220 local")
@@ -100,11 +165,7 @@ def mailbox() -> Iterator[Mailbox]:
                 verb = line.split(" ")[0].upper()
                 box.commands.append(verb)
                 if verb == "EHLO":
-                    box.hellos.append(line.partition(" ")[2])
-                    self.say("250-local")
-                    for extension in box.offers:
-                        self.say(f"250-{extension}")
-                    self.say("250 HELP")
+                    self.hello(line)
                 elif verb == "STARTTLS":
                     self.say("220 go ahead")
                     if box.tls is None:
@@ -125,8 +186,11 @@ def mailbox() -> Iterator[Mailbox]:
                     self.say("354 go")
                     self.keep(sender, recipients)
                     self.say("250 kept")
+                elif verb == "RSET":
+                    sender, recipients = "", []
+                    self.say("250 ok")
                 elif verb == "QUIT":
-                    self.say("221 bye")
+                    self.quit()
                     return
                 elif verb == "AUTH":
                     box.commands.append(base64.b64decode(line.split(" ")[2]).decode())
@@ -137,7 +201,8 @@ def mailbox() -> Iterator[Mailbox]:
     server.daemon_threads = True
     server.block_on_close = False
     box.port = server.server_address[1]
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # shutdown waits for the next poll: 0.5 s by default, at the end of each test.
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     yield box
     server.shutdown()
@@ -350,13 +415,19 @@ def test_the_url_of_the_server_is_smtp_or_smtps_with_a_host(url: str, why: str) 
         send(SmtpClient(Egress.ANY), url)
 
 
-def test_a_message_has_a_recipient_and_headers_of_one_line(mailbox: Mailbox) -> None:
+def test_a_message_has_a_recipient(mailbox: Mailbox) -> None:
     client = SmtpClient(Egress.ANY, timeout=5)
     with pytest.raises(SmtpError, match=r"^a message has one recipient at least$"):
         client.send(mailbox.url(), sender="a@example.com", to=[], subject="x", text="y")
-    with pytest.raises(SmtpError, match=re.escape("a header that is not one line")):
-        send(client, mailbox.url(), subject="Rates\nBcc: all@example.com")
     assert mailbox.commands == []
+
+
+def test_a_subject_adds_no_header(mailbox: Mailbox) -> None:
+    sending(mailbox, subject="Rates\r\nBcc: all@example.com")
+    _, recipients, message = mailbox.messages[0]
+    assert recipients == ["ops@example.com"]
+    assert message["Subject"] == "RatesBcc: all@example.com"
+    assert message["Bcc"] is None
 
 
 def test_the_default_ports_are_those_of_submission(mailbox: Mailbox) -> None:
@@ -529,7 +600,7 @@ def test_a_message_at_the_size_limit_goes_and_one_byte_more_is_refused(mailbox: 
     assert len(mailbox.messages) == 2
     commands = len(mailbox.commands)
     with pytest.raises(
-        SmtpError, match=re.escape(f"the message is {size} bytes, over the {size - 1} bytes")
+        SmtpError, match=re.escape(f"is {size} bytes, over the {size - 1} bytes a message may have")
     ):
         send_rates(SmtpClient(Egress.ANY, timeout=5, max_size=size - 1), mailbox)
     assert len(mailbox.commands) == commands, "no connection"
@@ -623,12 +694,20 @@ def test_a_display_name_with_accents_arrives_readable(mailbox: Mailbox) -> None:
         "c@example.com\x00",
         "a(b)@example.com",
         'a"b@example.com',
+        "a\x85b@example.com",
+        "a\ufeffb@example.com",
+        "a\udc00b@example.com",
+        "\ud800a@example.com",
         "group:a@example.com",
         "Ops <group:a@example.com>",
         "a@example.com:",
         "a@[IPv6:2001:db8::1]",
         "a\\b@example.com",
+        "a\x80@example.com",
+        "a@\x9fexample.com",
         "Ops <a@example.com\\>",
+        "=?utf-8?B?YQ0KQg==?=@example.com",
+        "Ops <a@=?utf-8?Q?x?=>",
     ],
 )
 def test_an_item_that_is_not_one_address_is_refused_before_any_connection(
@@ -650,6 +729,122 @@ def test_a_quoted_name_with_a_comma_is_one_address(mailbox: Mailbox) -> None:
         text="x",
     )
     assert mailbox.messages[0][1] == ["bob@example.com"]
+
+
+def test_a_session_without_a_socket_reads_no_answer() -> None:
+    near, far = socket.socketpair()
+    # A read of the socket given would wait for a line that never comes.
+    near.settimeout(0.5)
+    why = r"^please run connect\(\) first$"
+    with near, far, pytest.raises(smtplib.SMTPServerDisconnected, match=why):
+        _Pinned(near, "relay.test").getreply()
+
+
+def test_an_answer_line_of_8192_bytes_with_its_crlf_goes_one_more_is_no_smtp_answer(
+    mailbox: Mailbox,
+) -> None:
+    # "250-", the extension, then CRLF.
+    mailbox.offers = ["X" * (8192 - 6)]
+    sending(mailbox)
+    mailbox.offers = ["X" * (8192 - 5)]
+    why = f"127.0.0.1:{mailbox.port}: not an SMTP answer: a line over 8192 bytes"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox)
+    assert len(mailbox.messages) == 1
+
+
+def test_a_line_that_never_ends_is_no_smtp_answer_before_the_timeout(mailbox: Mailbox) -> None:
+    mailbox.endless = True
+    why = f"127.0.0.1:{mailbox.port}: not an SMTP answer: a line over 8192 bytes"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox)
+
+
+def test_an_answer_of_100_lines_goes_one_of_101_is_no_smtp_answer(mailbox: Mailbox) -> None:
+    # EHLO answers a line, one per extension, then its last line.
+    mailbox.offers = [f"X-{number}" for number in range(98)]
+    sending(mailbox)
+    mailbox.offers.append("X-98")
+    why = f"127.0.0.1:{mailbox.port}: not an SMTP answer: over 100 lines"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox)
+    assert len(mailbox.messages) == 1
+
+
+def test_halves_of_a_pair_that_a_dropped_control_separates_stay_apart_in_a_subject(
+    mailbox: Mailbox,
+) -> None:
+    sending(mailbox, subject="Taux\ud83d\x00\ude00Q4")
+    assert mailbox.messages[0][2]["Subject"] == "Taux\ufffd\ufffdQ4"
+
+
+@pytest.mark.parametrize("noise", NOISE)
+def test_a_subject_arrives_without_its_controls_and_line_breaks(
+    mailbox: Mailbox, noise: str
+) -> None:
+    sending(mailbox, subject=f"Taux{noise}Q4")
+    assert mailbox.messages[0][2]["Subject"] == "TauxQ4"
+
+
+def test_a_whole_utf16_pair_goes_in_a_display_name(mailbox: Mailbox) -> None:
+    sending(mailbox, to=["Équipe 📈 <ops@example.com>"])
+    assert mailbox.messages[0][1] == ["ops@example.com"]
+
+
+def test_half_of_a_utf16_pair_in_the_subject_or_a_body_arrives_as_the_replacement_character(
+    mailbox: Mailbox,
+) -> None:
+    sending(mailbox, subject="Taux\ud800Q4", text="a\udc00b", html="<p>c\ud83dd</p>")
+    message = mailbox.messages[0][2]
+    text, html = message.get_body(("plain",)), message.get_body(("html",))
+    assert text is not None
+    assert html is not None
+    assert message["Subject"] == "Taux\ufffdQ4"
+    assert text.get_content().strip() == "a\ufffdb"
+    assert html.get_content().strip() == "<p>c\ufffdd</p>"
+
+
+@pytest.mark.parametrize("noise", [*NOISE, *HALF_PAIRS])
+@pytest.mark.parametrize("name", ["Ann{}Lee", '"Ann{}Lee"', '"AnnLee" {}'])
+def test_a_display_name_arrives_without_its_controls_line_breaks_and_half_pairs(
+    mailbox: Mailbox, noise: str, name: str
+) -> None:
+    sending(mailbox, to=[f"{name.format(noise)} <a@example.com>"])
+    [address] = mailbox.messages[0][2]["To"].addresses
+    assert (address.display_name, address.addr_spec) == ("AnnLee", "a@example.com")
+
+
+def test_a_quoted_name_with_an_escaped_space_is_one_address(mailbox: Mailbox) -> None:
+    sending(mailbox, to=['"Bob\\ Lee" <bob@example.com>'])
+    [address] = mailbox.messages[0][2]["To"].addresses
+    assert mailbox.messages[0][1] == ["bob@example.com"]
+    assert (address.display_name, address.addr_spec) == ("Bob Lee", "bob@example.com")
+
+
+def test_a_quoted_display_name_with_an_angle_bracket_arrives_clean_as_a_whole(
+    mailbox: Mailbox,
+) -> None:
+    sending(mailbox, to=['"Ann<\x00Lee" <a@example.com>'])
+    [address] = mailbox.messages[0][2]["To"].addresses
+    assert (address.display_name, address.addr_spec) == ("Ann<Lee", "a@example.com")
+
+
+@pytest.mark.parametrize(
+    ("part", "header"),
+    [("sender", "From"), ("to", "To"), ("cc", "Cc"), ("bcc", None), ("reply_to", "Reply-To")],
+)
+def test_a_display_name_arrives_cleaned_in_any_part(
+    mailbox: Mailbox, part: str, header: str | None
+) -> None:
+    item = "Ann\u2028\x00\ud800Lee <a@example.com>"
+    parts: dict[str, object] = {"sender": "flows@example.com", "to": ["ops@example.com"]}
+    parts[part] = item if part in {"sender", "reply_to"} else [item]
+    sending(mailbox, **parts)
+    sender, recipients, message = mailbox.messages[0]
+    assert ("a@example.com" in [sender, *recipients]) == (part != "reply_to")
+    if header is not None:
+        [address] = message[header].addresses
+        assert (address.display_name, address.addr_spec) == ("AnnLee", "a@example.com")
 
 
 @pytest.mark.parametrize("part", ["sender", "to", "cc", "bcc", "reply_to"])
@@ -731,6 +926,23 @@ def test_a_refusal_answer_that_is_not_utf_8_stays_readable(mailbox: Mailbox) -> 
         text="x",
     )
     assert sent.refused == {"gone@example.com": "550 utilisateur \ufffdtranger"}
+
+
+def test_a_refusal_of_several_lines_is_given_back_whole(mailbox: Mailbox) -> None:
+    mailbox.refused = {"gone@example.com"}
+    mailbox.refusal = b"550-5.1.1 no such user\r\n550 see https://example.com/help"
+    answer = "550 5.1.1 no such user\nsee https://example.com/help"
+    sent = SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com", "gone@example.com"],
+        subject="T",
+        text="x",
+    )
+    assert sent.refused == {"gone@example.com": answer}
+    why = f"the server refused every recipient: gone@example.com ({answer})"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox, to=["gone@example.com"])
 
 
 def far_addresses(mailbox: Mailbox, answering: set[str]) -> SmtpClient:
@@ -847,25 +1059,21 @@ def sending(mailbox: Mailbox, **parts: object) -> object:
 
 
 @pytest.mark.parametrize(
-    "name",
+    ("name", "sent"),
     [
-        'x"\r\nBcc: e@example.com',
-        "a\x00.csv",
-        "a\t.csv",
-        "a\x1f.csv",
-        "a\x7f.csv",
-        "a\x9f.csv",
-        "\ud800.csv",
-        "a\udc00.csv",
+        ('x"\r\nBcc: e@example.com', 'x"Bcc: e@example.com'),
+        *((f"a{noise}.csv", "a.csv") for noise in NOISE),
+        *((f"a{half}.csv", "a.csv") for half in HALF_PAIRS),
     ],
 )
-def test_an_attachment_name_with_a_control_character_or_a_lone_surrogate_is_refused(
-    mailbox: Mailbox, name: str
+def test_an_attachment_name_arrives_without_its_controls_line_breaks_and_half_pairs(
+    mailbox: Mailbox, name: str, sent: str
 ) -> None:
-    why = f"{name!r} is not a file name: it has a control character or an unpaired surrogate"
-    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
-        sending(mailbox, attachments=[Attachment(name, "text/csv", b"a")])
-    assert mailbox.commands == []
+    sending(mailbox, attachments=[Attachment(name, "text/csv", b"a")])
+    _, recipients, message = mailbox.messages[0]
+    [attached] = list(message.iter_attachments())
+    assert attached.get_filename() == sent
+    assert recipients == ["ops@example.com"]
 
 
 @pytest.mark.parametrize("name", ["a b.csv", "a\xa0b.csv", "\U0001f600.csv"])
@@ -910,6 +1118,197 @@ def test_a_display_name_with_accents_and_a_special_character_arrives_readable(
     sending(mailbox, sender="Équipe: Données <data@example.com>")
     [address] = mailbox.messages[0][2]["From"].addresses
     assert (address.display_name, address.addr_spec) == ("Équipe: Données", "data@example.com")
+
+
+@pytest.mark.parametrize(
+    ("sender", "name"),
+    [
+        ('"René" <data@example.com>', "René"),
+        ('"Café, Inc" <data@example.com>', "Café, Inc"),
+        ('"Ren\\"é" <data@example.com>', 'Ren"é'),
+    ],
+)
+def test_a_quoted_display_name_with_accents_arrives_without_its_quotes(
+    mailbox: Mailbox, sender: str, name: str
+) -> None:
+    sending(mailbox, sender=sender)
+    [address] = mailbox.messages[0][2]["From"].addresses
+    assert (address.display_name, address.addr_spec) == (name, "data@example.com")
+
+
+@pytest.mark.parametrize("bye", [None, b"500 no"])
+def test_a_message_the_server_took_is_sent_whatever_quit_gets(
+    mailbox: Mailbox, bye: bytes | None
+) -> None:
+    mailbox.bye = bye
+    sent = sending(mailbox)
+    assert isinstance(sent, SentMessage)
+    assert (len(mailbox.messages), mailbox.commands[-1]) == (1, "QUIT")
+
+
+@pytest.mark.parametrize(
+    ("bodies", "types"),
+    [
+        ({"text": "Le taux a chang\u00e9.\n"}, ["text/plain"]),
+        ({"text": "The rate changed.\n"}, ["text/plain"]),
+        ({"text": None, "html": "<p>chang\u00e9</p>\n"}, ["text/html"]),
+        ({"text": "t\u00e9\n", "html": "<p>h\u00e9</p>\n"}, ["text/plain", "text/html"]),
+    ],
+)
+def test_a_body_goes_in_base64_to_a_server_without_8bitmime(
+    mailbox: Mailbox, bodies: dict[str, str | None], types: list[str]
+) -> None:
+    sending(mailbox, **bodies)
+    parts = [part for part in mailbox.messages[0][2].walk() if not part.is_multipart()]
+    assert [part.get_content_type() for part in parts] == types
+    assert [part["Content-Transfer-Encoding"] for part in parts] == ["base64"] * len(types)
+    assert [part.get_content() for part in parts] == [v for v in bodies.values() if v is not None]
+    assert mailbox.raw[0].isascii()
+
+
+#: An encoded word of `a`, CR, LF, `B`, and the text left of it.
+WORD, PLAIN_WORD = "=?utf-8?B?YQ0KQg==?=", "=utf-8?B?YQ0KQg==="
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        (WORD, PLAIN_WORD),
+        (f"{WORD} {WORD}", f"{PLAIN_WORD} {PLAIN_WORD}"),
+        ("=\x00?utf-8?B?YQ0KQg==?=", PLAIN_WORD),
+        ("=??utf-8?B?YQ0KQg==?=", PLAIN_WORD),
+        ("Rates = ? or ?= x", "Rates = ? or ?= x"),
+    ],
+)
+def test_an_encoded_word_that_a_flow_writes_is_plain_text(
+    mailbox: Mailbox, written: str, read: str
+) -> None:
+    sending(
+        mailbox,
+        sender=f"{written} <flows@example.com>",
+        subject=written,
+        attachments=[Attachment(written, "text/csv", b"a")],
+    )
+    message = mailbox.messages[0][2]
+    assert message["From"].addresses[0].display_name == read
+    assert message["Subject"] == read
+    assert [part.get_filename() for part in message.iter_attachments()] == [read]
+
+
+@pytest.mark.parametrize(
+    ("written", "read"),
+    [
+        ('"\u00e9 =\\?utf-8?B?YQ0KQg==?="', "\u00e9 =utf-8?B?YQ0KQg==="),
+        ('"\\=\\?utf-8?Q?evil=40x.com?="', "=utf-8?Q?evil=40x.com?="),
+        ('"=\\??\\?utf-8?Q?x?="', "=utf-8?Q?x?="),
+        # A backslash escaped, then a question mark: no start of a word.
+        ('"=\\\\?utf-8?Q?x?="', "=\\?utf-8?Q?x?="),
+    ],
+)
+def test_a_quoted_name_holds_no_encoded_word_with_its_question_mark_escaped(
+    mailbox: Mailbox, written: str, read: str
+) -> None:
+    sending(mailbox, sender=f"{written} <flows@example.com>")
+    assert mailbox.messages[0][2]["From"].addresses[0].display_name == read
+
+
+@pytest.mark.parametrize(
+    ("subject", "name", "subject_read", "name_read"),
+    [
+        ("a" + " " * 200 + "b", "a" + " " * 200 + "b", "a b", "a b"),
+        ("  a  b  ", "  a  b  ", "a b", "a b"),
+        ("X a  b X", "X a  b X", "X a b X", "X a b X"),
+        ("", "X: a  b X", "", "X: a b X"),
+        ("", "\u00a0a:  b\u00a0", "", "\u00a0a: b\u00a0"),
+        ("\u00a0a  b\u00a0", "\u00a0a  b\u00a0", "\u00a0a b\u00a0", "\u00a0a b\u00a0"),
+        ("a  \\  b", '"a' + "\\ " * 200 + 'b"', "a \\ b", "a b"),
+        ("", '"a' + " " * 200 + '\\\\  b"', "", "a \\ b"),
+    ],
+)
+def test_a_run_of_spaces_of_a_subject_or_a_name_is_one_space(
+    mailbox: Mailbox, subject: str, name: str, subject_read: str, name_read: str
+) -> None:
+    sending(
+        mailbox,
+        sender=f"{name} <flows@example.com>",
+        subject=subject,
+        attachments=[Attachment("a  b.csv", "text/csv", b"a")],
+    )
+    message = mailbox.messages[0][2]
+    assert message["From"].addresses[0].display_name == name_read
+    assert message["Subject"] == subject_read
+    assert [part.get_filename() for part in message.iter_attachments()] == ["a  b.csv"]
+    head = mailbox.raw[0].partition(b"\r\n\r\n")[0].split(b"\r\n")
+    assert all(line.strip() for line in head)
+    assert b"From:  " not in mailbox.raw[0]
+
+
+NO_TYPE = Attachment("a.txt", "text", b"a")
+HOLDER = Attachment("b.eml", "message/rfc822", b"b")
+
+
+@pytest.mark.parametrize(
+    ("parts", "first"),
+    [
+        ({"to": [], "sender": "no sender"}, "a message has one recipient at least"),
+        ({"sender": "no sender", "to": ["no to"]}, "'no sender' is not one address"),
+        ({"to": ["no to"], "cc": ["no cc"]}, "'no to' is not one address"),
+        ({"cc": ["no cc"], "bcc": ["no bcc"]}, "'no cc' is not one address"),
+        ({"bcc": ["no bcc"], "reply_to": "no reply"}, "'no bcc' is not one address"),
+        ({"bcc": ["no bcc"], "attachments": [NO_TYPE]}, "'no bcc' is not one address"),
+        ({"reply_to": "no reply", "attachments": [NO_TYPE]}, "'no reply' is not one address"),
+        ({"attachments": [HOLDER, NO_TYPE]}, "'text' is not a media type"),
+        ({"attachments": [HOLDER], "text": None}, "'message/rfc822' is no type of a file"),
+    ],
+)
+def test_of_two_faults_of_a_message_the_error_tells_the_first(
+    mailbox: Mailbox, parts: dict[str, object], first: str
+) -> None:
+    with pytest.raises(SmtpError, match=rf"^{re.escape(first)}"):
+        sending(mailbox, **parts)
+    assert mailbox.commands == []
+
+
+def sending_large(mailbox: Mailbox, timeout: float) -> object:
+    """Sends a message of about 16 MB once in base64: well over what the system
+    holds for a socket."""
+    big = Attachment("big.bin", "application/octet-stream", b"a" * 12_000_000)
+    return SmtpClient(Egress.ANY, timeout=timeout).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="T",
+        text="x",
+        attachments=[big],
+    )
+
+
+def test_a_large_message_goes_to_a_server_that_reads_it_slower_than_the_timeout(
+    mailbox: Mailbox,
+) -> None:
+    mailbox.slowly = True
+    # Each MB of the first 5 within the timeout of 1.5 s, the 5 over it; the
+    # server reads the rest at once, then answers.
+    sending_large(mailbox, timeout=1.5)
+    assert len(mailbox.messages) == 1
+
+
+def test_a_server_that_reads_nothing_of_the_message_fails_the_sending_within_the_timeout(
+    mailbox: Mailbox,
+) -> None:
+    mailbox.stalls = True
+    why = f"127.0.0.1:{mailbox.port}: the server read nothing within 750 ms"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending_large(mailbox, timeout=0.75)
+
+
+def test_a_server_that_closes_the_connection_during_the_message_fails_the_sending(
+    mailbox: Mailbox,
+) -> None:
+    mailbox.drops = True
+    why = f"127.0.0.1:{mailbox.port}: Server not connected"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending_large(mailbox, timeout=2)
 
 
 def test_the_message_id_is_in_the_domain_of_the_sender_and_names_no_machine(
@@ -993,6 +1392,14 @@ def test_a_long_header_is_folded_and_arrives_whole(
         assert str(kept[where]) == value
 
 
+def test_a_header_line_is_counted_in_bytes(mailbox: Mailbox) -> None:
+    mailbox.offers = ["SMTPUTF8", "8BITMIME"]
+    sending(mailbox, to=[f"{'é' * 492}@example.com"])
+    assert len(mailbox.messages) == 1
+    with pytest.raises(SmtpError, match=r"^the message has a header line over 998 characters$"):
+        sending(mailbox, to=[f"{'é' * 493}@example.com"])
+
+
 @pytest.mark.parametrize("part", ["sender", "to", "cc", "bcc", "reply_to"])
 def test_an_address_with_accents_needs_a_server_that_offers_smtputf8(
     mailbox: Mailbox, part: str
@@ -1013,6 +1420,24 @@ def test_an_address_with_accents_goes_to_a_server_that_offers_smtputf8(mailbox: 
     sending(mailbox, to=["andré@example.com"])
     assert " SMTPUTF8" in mailbox.mails[0]
     assert mailbox.messages[0][1] == ["andré@example.com"]
+
+
+@pytest.mark.parametrize(
+    ("part", "header"),
+    [("sender", "From"), ("to", "To"), ("cc", "Cc"), ("bcc", None), ("reply_to", "Reply-To")],
+)
+def test_an_address_with_accents_in_any_part_goes_whole_with_smtputf8(
+    mailbox: Mailbox, part: str, header: str | None
+) -> None:
+    mailbox.offers = ["SMTPUTF8", "8BITMIME"]
+    parts: dict[str, object] = {"sender": "flows@example.com", "to": ["ops@example.com"]}
+    parts[part] = "andré@example.com" if part in {"sender", "reply_to"} else ["andré@example.com"]
+    sending(mailbox, **parts)
+    assert {"SMTPUTF8", "BODY=8BITMIME"} <= set(mailbox.mails[0].upper().split()[2:])
+    if header is None:
+        assert "andré@example.com" in mailbox.messages[0][1]
+    else:
+        assert f"\r\n{header}: andré@example.com\r\n".encode() in b"\r\n" + mailbox.raw[0]
 
 
 def test_a_long_address_goes_whole_on_a_line_of_its_own(mailbox: Mailbox) -> None:

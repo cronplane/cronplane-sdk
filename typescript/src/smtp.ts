@@ -78,22 +78,44 @@ const PORTS: ReadonlyMap<string, number> = new Map([
   ["smtp:", 587],
   ["smtps:", 465],
 ]);
+/**
+ * What a subject, a display name or a file name loses: a control character of
+ * C0, DEL or C1, or a line break (Python's `str.splitlines` cuts at U+2028, U+2029).
+ */
+const NOISE = /[\x00-\x1f\x7f-\x9f\u2028\u2029]/g;
+/** What starts an encoded word (RFC 2047): its `?` goes too, a mail reader would decode what `NOISE` did not see. */
+const WORD_START = /=\?+/g;
+/** The same in a display name, whose quoted form may escape the `?`. */
+// eslint-disable-next-line security/detect-unsafe-regex -- each turn ends by a question mark: one way to match, linear time
+const NAME_WORD_START = /=(?:\\?\?)+/g;
+/**
+ * A run of spaces of a subject, and of a display name, whose quoted form may
+ * escape them: a header folded inside a long one has a line of spaces alone,
+ * which RFC 5322 §3.2.2 forbids.
+ */
+const SPACES = / {2,}/g;
+// eslint-disable-next-line security/detect-unsafe-regex -- each turn ends by a space: one way to match, linear time
+const NAME_SPACES = / (?:\\? )+/g;
 // One address, alone or after a display name, plain or quoted: the grammar of
 // the Python library too. A comma, a semicolon or a parenthesis in it would
 // make a mail reader see two addresses, or a comment; a colon, a group: smtplib
-// sends `group:a@b` to `a@b`. A backslash escapes the character after it, the
-// `>` of the header too.
-const ADDRESS = /^[^\s<>@,;:()"\\\x00-\x1f\x7f]+@[^\s<>@,;:()"\\\x00-\x1f\x7f]+$/;
+// sends `group:a@b` to `a@b`. `\s` is not the same set in Python and JavaScript:
+// U+FEFF is named, and every control character.
+// An encoded word in it would be read as another address; a backslash escapes
+// the character after it, the `>` of the header too.
+const ADDRESS_SOURCE = String.raw`(?!\S*=\?)[^\s<>@,;:()"\\\x00-\x1f\x7f-\x9f\ufeff]+@[^\s<>@,;:()"\\\x00-\x1f\x7f-\x9f\ufeff]+`;
+// eslint-disable-next-line security/detect-non-literal-regexp -- built from the constant above only
+const ADDRESS = new RegExp(`^${ADDRESS_SOURCE}$`);
 /** `Name <a@b>`: a name, plain or quoted, then an address in angle brackets. */
-const NAMED =
-  /^([^"<>@,;\\\x00-\x1f\x7f]*|\s*"(?:[^"\\\x00-\x1f\x7f]|\\[^\x00-\x1f\x7f])*"\s*)<([^\s<>@,;:()"\\\x00-\x1f\x7f]+@[^\s<>@,;:()"\\\x00-\x1f\x7f]+)>$/;
+// eslint-disable-next-line security/detect-non-literal-regexp -- built from the constant above only
+const NAMED = new RegExp(String.raw`^([^"<>@,;\\]*|[ \t]*"(?:[^"\\]|\\[\s\S])*"[ \t]*)<(${ADDRESS_SOURCE})>$`);
+/** Half of a UTF-16 pair alone: `u` reads a whole pair as one character. */
+const HALF_PAIR = /[\ud800-\udfff]/gu;
 const ASCII = /^[\x20-\x7e]*$/;
 /** What RFC 5322 keeps out of a plain display name: `Acme: Billing` would read as a group, `Acme (x` as a comment. */
 const SPECIALS = /[()<>[\]:;@\\,."]/;
 /** `type/subtype`, each a restricted name of RFC 6838: 127 characters at most. */
 const MEDIA_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$/;
-/** A C0 or C1 control character, or half of a UTF-16 pair alone: no file name has one. */
-const NOT_IN_A_NAME = /[\x00-\x1f\x7f-\x9f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
 /** What a quoted string holds as it is: printable ASCII but `"` and `\`. */
 const QUOTABLE = /^[\x20\x21\x23-\x5b\x5d-\x7e]*$/;
 /** The most characters of a line, without its CRLF (RFC 5322 §2.1.1). */
@@ -104,6 +126,12 @@ const FOLD_AT = 78;
 const PIECE = 56;
 /** The bytes of UTF-8 one encoded word of a header carries: its line stays under 78 characters. */
 const WORD_BYTES = 39;
+/** The bytes written at a time: the timeout runs for each, so a slow link only fails when it stops. */
+const SENT_PIECE = 65_536;
+/** The most bytes of a line of an answer, its CRLF included: smtplib reads no more either. */
+const ANSWER_LINE = 8192;
+/** The most lines of one answer: an EHLO answer has some 20. */
+const ANSWER_LINES = 100;
 
 function decoded(text: string): string {
   try {
@@ -176,15 +204,60 @@ function part(type: string, text: string): string {
   return `Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${lines.join("\r\n")}\r\n`;
 }
 
+/** `name` without what a name never holds: noise and halves of pairs. */
+function clean(name: string): string {
+  // Halves first: a dropped control between two of them would join them.
+  return name.replaceAll(HALF_PAIR, "").replaceAll(NOISE, "").replaceAll(WORD_START, "=");
+}
+
+/**
+ * `item` with its display name clean. The address after the last `<` stays as
+ * written: a character left out of it would name another mailbox.
+ */
+function named(item: string): string {
+  const bracket = item.lastIndexOf("<");
+  if (bracket < 0) {
+    return item;
+  }
+  const name = clean(item.slice(0, bracket)).replaceAll(NAME_WORD_START, "=").replaceAll(NAME_SPACES, " ").replace(/^ /, "");
+  return `${name}${item.slice(bracket)}`;
+}
+
+/** `message` without what its subject, names and file names never hold; a flow does not fail for it. */
+function cleaned(message: Message): Message {
+  return {
+    ...message,
+    sender: named(message.sender),
+    to: message.to.map(named),
+    ...(message.cc === undefined ? {} : { cc: message.cc.map(named) }),
+    ...(message.bcc === undefined ? {} : { bcc: message.bcc.map(named) }),
+    ...(message.replyTo === undefined ? {} : { replyTo: named(message.replyTo) }),
+    // Halves first: a dropped control between two of them would join them.
+    subject: message.subject
+      .replaceAll(HALF_PAIR, "\ufffd")
+      .replaceAll(NOISE, "")
+      .replaceAll(WORD_START, "=")
+      .replaceAll(SPACES, " ")
+      .replaceAll(/^ | $/g, ""),
+    ...(message.attachments === undefined ? {} : { attachments: message.attachments.map((attachment) => ({ ...attachment, name: clean(attachment.name) })) }),
+  };
+}
+
+/** A display name without its quotes and escapes: they are the syntax, not the name. */
+function unquoted(name: string): string {
+  return name.startsWith('"') ? name.slice(1, -1).replaceAll(/\\(.)/g, "$1") : name;
+}
+
 /**
  * An address for a header: as written, its name quoted when it has a special
  * character, in encoded words when it is not ASCII. A plain name has no quote
  * nor backslash to escape.
  */
 function headerAddress(item: string): string {
-  const name = NAMED.exec(item)?.[1]?.trim() ?? "";
+  // Spaces only: `trim` would hide a no-break space, which is no ASCII.
+  const name = NAMED.exec(item)?.[1]?.replace(/ $/, "") ?? "";
   if (!ASCII.test(name)) {
-    return `${headerValue(name)} <${bare(item)}>`;
+    return `${headerValue(unquoted(name))} <${bare(item)}>`;
   }
   if (name.startsWith('"') || !SPECIALS.test(name)) {
     return item;
@@ -209,7 +282,8 @@ function encoded(message: Message, messageId: string): string {
     ...(message.bcc ?? []),
     ...(message.replyTo === undefined ? [] : [message.replyTo]),
   ];
-  const wrong = addresses.find((address) => !ADDRESS.test(address) && !NAMED.test(address));
+  // Half of a UTF-16 pair would change the address it stands in.
+  const wrong = addresses.find((address) => address.search(HALF_PAIR) >= 0 || (!ADDRESS.test(address) && !NAMED.test(address)));
   if (wrong !== undefined) {
     throw new SmtpError(`${JSON.stringify(wrong)} is not one address (a@example.com or Name <a@example.com>)`);
   }
@@ -222,15 +296,8 @@ function encoded(message: Message, messageId: string): string {
   if (holder !== undefined) {
     throw new SmtpError(`${JSON.stringify(holder)} is no type of a file: multipart/… and message/… are not`);
   }
-  const name = message.attachments?.find((attachment) => NOT_IN_A_NAME.test(attachment.name))?.name;
-  if (name !== undefined) {
-    throw new SmtpError(`${JSON.stringify(name)} is not a file name: it has a control character or an unpaired surrogate`);
-  }
   if (message.text === undefined && message.html === undefined) {
     throw new SmtpError("a message has a text or an HTML body");
-  }
-  if (/[\r\n]/.test(message.subject)) {
-    throw new SmtpError("the message has a header that is not one line: its subject");
   }
   const headers = [
     `From: ${headerAddress(message.sender)}`,
@@ -247,7 +314,7 @@ function encoded(message: Message, messageId: string): string {
     .map(folded)
     .join("\r\n");
   // A name of one long word cannot be folded.
-  if (headers.split("\r\n").some((line) => line.length > MAX_LINE)) {
+  if (headers.split("\r\n").some((line) => Buffer.byteLength(line) > MAX_LINE)) {
     throw new SmtpError(`the message has a header line over ${String(MAX_LINE)} characters`);
   }
   const content = readable(message);
@@ -316,6 +383,11 @@ function attached(attachment: Attachment): string {
   ].join("\r\n");
 }
 
+/** The text of an error, without the `Error: ` that `String` puts before it. */
+function said(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /** `work`, or an error when it is not done after `ms` milliseconds: `what`, then the time. */
 async function within<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
   let silence: ReturnType<typeof setTimeout> | undefined;
@@ -339,6 +411,7 @@ interface Reply {
 
 /** The dialogue with a server over one socket: a command, then its answer, each within the timeout. */
 class Session {
+  /** The start of a line whose end has not come, one character a byte: the end may cut a character of UTF-8. */
   private pending = "";
   private readonly lines: string[] = [];
   private ended: Error | undefined;
@@ -350,13 +423,27 @@ class Session {
   ) {
     socket.on("data", this.onData);
     socket.on("error", this.onEnd);
-    socket.on("close", this.onClose);
+    // A server gone, during a write too: Bun 1.2 and 1.3 tell it by end only.
+    socket.on("end", this.onClose);
   }
 
   private readonly onData = (chunk: Uint8Array): void => {
-    const parts = (this.pending + Buffer.from(chunk).toString("utf8")).split("\r\n");
+    const parts = (this.pending + Buffer.from(chunk).toString("latin1")).split("\r\n");
     this.pending = parts.pop() ?? "";
-    this.lines.push(...parts);
+    // A server that never ends a line must not fill the memory of the worker.
+    // The CR that waits for its LF is no byte of the line.
+    if ([...parts, this.pending.replace(/\r$/, "")].some((part) => part.length > ANSWER_LINE - 2)) {
+      this.lines.length = 0;
+      this.onEnd(new Error(`not an SMTP answer: a line over ${String(ANSWER_LINE)} bytes`));
+      return;
+    }
+    // One command at a time: more lines waiting than one answer has are no answer.
+    if (this.lines.length + parts.length > ANSWER_LINES) {
+      this.lines.length = 0;
+      this.onEnd(new Error(`not an SMTP answer: over ${String(ANSWER_LINES)} lines`));
+      return;
+    }
+    this.lines.push(...parts.map((part) => Buffer.from(part, "latin1").toString("utf8")));
     this.wake?.();
   };
 
@@ -371,7 +458,7 @@ class Session {
 
   /** Stops reading the socket: what comes next is for the TLS session over it. */
   release(): Socket {
-    this.socket.off("data", this.onData).off("error", this.onEnd).off("close", this.onClose);
+    this.socket.off("data", this.onData).off("error", this.onEnd).off("end", this.onClose);
     return this.socket;
   }
 
@@ -406,12 +493,35 @@ class Session {
       if (line.charAt(3) !== "-") {
         return { code, lines };
       }
+      if (lines.length === ANSWER_LINES) {
+        throw new Error(`not an SMTP answer: over ${String(ANSWER_LINES)} lines`);
+      }
     }
   }
 
-  /** Sends `command` and gives its answer, whatever its code. */
+  /** Writes `text` a piece at a time, each taken by the server within the timeout. */
+  private async write(text: string): Promise<void> {
+    const bytes = Buffer.from(text, "utf8");
+    for (let start = 0; start < bytes.length; start += SENT_PIECE) {
+      if (!this.socket.write(bytes.subarray(start, start + SENT_PIECE))) {
+        await within(
+          new Promise<void>((resolve) => {
+            this.socket.once("drain", resolve);
+            this.wake = resolve;
+          }),
+          this.timeout,
+          "the server read nothing",
+        );
+      }
+      if (this.ended !== undefined) {
+        throw this.ended;
+      }
+    }
+  }
+
+  /** Sends `command` and gives its answer, whatever its code; the time to answer counts once it is sent. */
   async ask(command: string): Promise<Reply> {
-    this.socket.write(`${command}\r\n`);
+    await this.write(`${command}\r\n`);
     return this.reply();
   }
 
@@ -424,10 +534,15 @@ class Session {
     return reply;
   }
 
-  /** `EHLO`, and the extensions the server offers, in upper case. */
+  /** `EHLO`, else `HELO`: the extensions the server offers, in upper case, none after `HELO`. */
   async hello(): Promise<readonly string[]> {
-    const reply = await this.command("EHLO localhost", [250]);
-    return reply.lines.slice(1).map((line) => line.toUpperCase());
+    const reply = await this.ask("EHLO localhost");
+    if (reply.code === 250) {
+      return reply.lines.slice(1).map((line) => line.toUpperCase());
+    }
+    // A server without EHLO offers no extension: STARTTLS and a login then fail, said as such.
+    await this.command("HELO localhost", [250]);
+    return [];
   }
 }
 
@@ -464,7 +579,8 @@ export class SmtpClient {
    * Sends one message through the server at `url`
    * (`smtp://user:password@host:587`, `smtps://…:465`; a secret of the step).
    */
-  async send(url: string, message: Message): Promise<SentMessage> {
+  async send(url: string, written: Message): Promise<SentMessage> {
+    const message = cleaned(written);
     const server = serverOf(url);
     const sender = bare(message.sender);
     const domain = sender.slice(sender.indexOf("@") + 1);
@@ -516,7 +632,7 @@ export class SmtpClient {
       for (const recipient of recipients) {
         const reply = await session.ask(`RCPT TO:<${recipient}>`);
         if (reply.code !== 250 && reply.code !== 251) {
-          refused.set(recipient, `${String(reply.code)} ${reply.lines.at(-1) ?? ""}`);
+          refused.set(recipient, `${String(reply.code)} ${reply.lines.join("\n")}`);
         }
       }
       if (refused.size === recipients.length) {
@@ -525,13 +641,14 @@ export class SmtpClient {
       }
       await session.command("DATA", [354]);
       await session.command(`${data}\r\n.`, [250], "the message");
-      await session.command("QUIT", [221]);
+      // The server has the message: a failed QUIT must not make a retry send it twice.
+      await session.ask("QUIT").catch(() => undefined);
       return { messageId, refused: Object.fromEntries(refused) };
     } catch (e) {
       if (e instanceof ActionError) {
         throw e;
       }
-      throw new SmtpError(`${server.host}:${String(server.port)}: ${String(e)}`, { cause: e });
+      throw new SmtpError(`${server.host}:${String(server.port)}: ${said(e)}`, { cause: e });
     } finally {
       for (const socket of opened) {
         socket.destroy();
@@ -564,7 +681,7 @@ export class SmtpClient {
       return secure;
     } catch (e) {
       secure.destroy();
-      throw new Error(`TLS: ${String(e)}`, { cause: e });
+      throw new Error(`TLS: ${said(e)}`, { cause: e });
     }
   }
 
@@ -597,7 +714,7 @@ export class SmtpClient {
         }
         return await this.connected(address, server.port);
       } catch (e) {
-        failures.push(`${checked.address}: ${String(e)}`);
+        failures.push(`${checked.address}: ${said(e)}`);
       }
     }
     throw new SmtpError(`${server.host}:${String(server.port)}: no connection (${failures.join("; ")})`);
