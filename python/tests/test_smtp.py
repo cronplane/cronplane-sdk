@@ -10,6 +10,8 @@ import ipaddress
 import re
 import socket
 import socketserver
+import ssl
+import subprocess
 import threading
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
@@ -30,19 +32,25 @@ from cronplane_actions._network import IpAddress
 
 @dataclass
 class Mailbox:
-    """A local SMTP server, in clear: what it offers and what it received."""
+    """A local SMTP server: what it offers and what it received."""
 
     port: int = 0
     #: The extensions it announces after EHLO.
     offers: list[str] = field(default_factory=list[str])
     #: The recipients it refuses.
     refused: set[str] = field(default_factory=set[str])
+    #: Its answer to a refused recipient.
+    refusal: bytes = b"550 no such user"
     commands: list[str] = field(default_factory=list[str])
     messages: list[tuple[str, list[str], EmailMessage]] = field(
         default_factory=list[tuple[str, list[str], EmailMessage]]
     )
     #: Each message as the server received it, line ends included.
     raw: list[bytes] = field(default_factory=list[bytes])
+    #: Its certificate: STARTTLS goes on in TLS with it, else the server stops.
+    tls: ssl.SSLContext | None = None
+    #: TLS from the first byte (smtps), with `tls`.
+    implicit_tls: bool = False
 
     def url(self, host: str = "127.0.0.1", credentials: str = "") -> str:
         return f"smtp://{credentials}{host}:{self.port}"
@@ -58,8 +66,26 @@ def mailbox() -> Iterator[Mailbox]:
 
         def handle(self) -> None:
             # A client that refuses to go on closes the connection.
-            with contextlib.suppress(ConnectionError):
+            with contextlib.suppress(ConnectionError, ssl.SSLError):
+                if box.implicit_tls:
+                    self.secure()
                 self.talk()
+
+        def secure(self) -> None:
+            assert box.tls is not None
+            self.connection = box.tls.wrap_socket(self.connection, server_side=True)
+            self.rfile = self.connection.makefile("rb")
+            self.wfile = self.connection.makefile("wb", buffering=0)
+
+        def keep(self, sender: str, recipients: list[str]) -> None:
+            lines: list[bytes] = []
+            while (part := self.rfile.readline()) != b".\r\n":
+                lines.append(part)
+            raw = b"".join(lines)
+            parsed = email.message_from_bytes(raw, policy=email.policy.default)
+            assert isinstance(parsed, EmailMessage)
+            box.messages.append((sender, recipients, parsed))
+            box.raw.append(raw)
 
         def talk(self) -> None:
             self.say("220 local")
@@ -74,27 +100,22 @@ def mailbox() -> Iterator[Mailbox]:
                     self.say("250 HELP")
                 elif verb == "STARTTLS":
                     self.say("220 go ahead")
-                    return
+                    if box.tls is None:
+                        return
+                    self.secure()
                 elif verb == "MAIL":
                     sender, recipients = line.partition("<")[2].partition(">")[0], []
                     self.say("250 ok")
                 elif verb == "RCPT":
                     recipient = line.partition("<")[2].partition(">")[0]
                     if recipient in box.refused:
-                        self.say("550 no such user")
+                        self.wfile.write(box.refusal + b"\r\n")
                     else:
                         recipients.append(recipient)
                         self.say("250 ok")
                 elif verb == "DATA":
                     self.say("354 go")
-                    lines: list[bytes] = []
-                    while (part := self.rfile.readline()) != b".\r\n":
-                        lines.append(part)
-                    raw = b"".join(lines)
-                    parsed = email.message_from_bytes(raw, policy=email.policy.default)
-                    assert isinstance(parsed, EmailMessage)
-                    box.messages.append((sender, recipients, parsed))
-                    box.raw.append(raw)
+                    self.keep(sender, recipients)
                     self.say("250 kept")
                 elif verb == "QUIT":
                     self.say("221 bye")
@@ -104,6 +125,9 @@ def mailbox() -> Iterator[Mailbox]:
                     self.say("235 ok")
 
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session)
+    # A client that never closes its connection must not hold the test.
+    server.daemon_threads = True
+    server.block_on_close = False
     box.port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -112,11 +136,73 @@ def mailbox() -> Iterator[Mailbox]:
     server.server_close()
 
 
-def far(mailbox: Mailbox, **options: AllowedHosts | Egress) -> SmtpClient:
+@pytest.fixture(scope="session")
+def certificates(tmp_path_factory: pytest.TempPathFactory) -> tuple[str, ssl.SSLContext]:
+    """A test CA (its file) and a server context with a certificate of
+    `relay.test` it signs."""
+    folder = tmp_path_factory.mktemp("tls")
+
+    def openssl(*arguments: str) -> None:
+        subprocess.run(["openssl", *arguments], cwd=folder, check=True, capture_output=True)  # noqa: S603, S607 # fixed arguments, the openssl of the machine
+
+    ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes"]
+    openssl(
+        "req",
+        "-x509",
+        *ec,
+        "-keyout",
+        "ca.key",
+        "-out",
+        "ca.pem",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=test CA",
+        "-addext",
+        "basicConstraints=critical,CA:TRUE",
+        "-addext",
+        "keyUsage=critical,keyCertSign",
+    )
+    openssl("req", *ec, "-keyout", "relay.key", "-out", "relay.csr", "-subj", "/CN=relay.test")
+    (folder / "relay.ext").write_text(
+        "subjectAltName=DNS:relay.test\nbasicConstraints=critical,CA:FALSE\n"
+        "keyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n"
+        "authorityKeyIdentifier=keyid\n"
+    )
+    openssl(
+        "x509",
+        "-req",
+        "-in",
+        "relay.csr",
+        "-CA",
+        "ca.pem",
+        "-CAkey",
+        "ca.key",
+        "-CAcreateserial",
+        "-days",
+        "1",
+        "-extfile",
+        "relay.ext",
+        "-out",
+        "relay.pem",
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(folder / "relay.pem", folder / "relay.key")
+    return str(folder / "ca.pem"), context
+
+
+def far(
+    mailbox: Mailbox, ca_file: str | None = None, **options: AllowedHosts | Egress
+) -> SmtpClient:
     """A client for which `relay.test` is another machine, connected to the mailbox."""
 
     def resolve(host: str, _port: int) -> Sequence[IpAddress]:
-        names = {"relay.test": ["203.0.113.5"], "inside.test": ["10.0.0.5"], "void.test": []}
+        names = {
+            "relay.test": ["203.0.113.5"],
+            "elsewhere.test": ["203.0.113.7"],
+            "inside.test": ["10.0.0.5"],
+            "void.test": [],
+        }
         return [ipaddress.ip_address(a) for a in names.get(host, ["127.0.0.1"])]
 
     def connect(_address: IpAddress, _port: int, timeout: float) -> socket.socket:
@@ -127,7 +213,9 @@ def far(mailbox: Mailbox, **options: AllowedHosts | Egress) -> SmtpClient:
     assert isinstance(egress, Egress)
     assert not isinstance(allowed, Egress)
     assert not isinstance(plain, Egress)
-    return SmtpClient(egress, allowed, plain, timeout=5, resolve=resolve, connect=connect)
+    return SmtpClient(
+        egress, allowed, plain, timeout=5, ca_file=ca_file, resolve=resolve, connect=connect
+    )
 
 
 def send(client: SmtpClient, url: str, **message: str | None) -> None:
@@ -160,7 +248,14 @@ def test_a_message_goes_to_this_machine_in_clear(mailbox: Mailbox) -> None:
 
 
 def test_a_message_never_leaves_this_machine_in_clear(mailbox: Mailbox) -> None:
-    with pytest.raises(SmtpError, match=r"relay\.test:.* does not offer STARTTLS"):
+    with pytest.raises(
+        SmtpError,
+        match=re.escape(
+            f"relay.test:{mailbox.port} does not offer STARTTLS: what leaves this machine is "
+            "encrypted, unless the step names the host in network.plain"
+        )
+        + "$",
+    ):
         send(far(mailbox), mailbox.url("relay.test"))
     assert mailbox.commands == ["EHLO"], "nothing of the message was sent"
 
@@ -203,7 +298,12 @@ def test_the_rules_of_the_step_and_of_the_worker_apply_before_any_connection(
     with pytest.raises(EgressError, match=r"relay\.test:.* is not one of the hosts"):
         send(far(mailbox, allowed=allowed), mailbox.url("relay.test"))
     with pytest.raises(
-        EgressError, match=re.escape("inside.test resolves to 10.0.0.5, not a public address")
+        EgressError,
+        match=re.escape(
+            "inside.test resolves to 10.0.0.5, not a public address: this worker lets its "
+            "steps reach public addresses only"
+        )
+        + "$",
     ):
         send(far(mailbox, egress=Egress.PUBLIC), mailbox.url("inside.test"))
     with pytest.raises(SmtpError, match=re.escape("void.test: the name resolves to no address")):
@@ -228,19 +328,19 @@ def test_a_refusal_of_the_server_is_an_error(mailbox: Mailbox) -> None:
 @pytest.mark.parametrize(
     ("url", "why"),
     [
-        ("http://127.0.0.1", "starts with smtp:// or smtps://"),
-        ("smtp://", "has no host"),
-        ("smtp://127.0.0.1:port", "127.0.0.1: "),
+        ("http://127.0.0.1", r"^the URL of the server starts with smtp:// or smtps://$"),
+        ("smtp://", r"^the URL of the server has no host$"),
+        ("smtp://127.0.0.1:port", r"^127\.0\.0\.1: "),
     ],
 )
 def test_the_url_of_the_server_is_smtp_or_smtps_with_a_host(url: str, why: str) -> None:
-    with pytest.raises(SmtpError, match=re.escape(why)):
+    with pytest.raises(SmtpError, match=why):
         send(SmtpClient(Egress.ANY), url)
 
 
 def test_a_message_has_a_recipient_and_headers_of_one_line(mailbox: Mailbox) -> None:
     client = SmtpClient(Egress.ANY, timeout=5)
-    with pytest.raises(SmtpError, match=re.escape("one recipient at least")):
+    with pytest.raises(SmtpError, match=r"^a message has one recipient at least$"):
         client.send(mailbox.url(), sender="a@example.com", to=[], subject="x", text="y")
     with pytest.raises(SmtpError, match=re.escape("a header that is not one line")):
         send(client, mailbox.url(), subject="Rates\nBcc: all@example.com")
@@ -549,8 +649,114 @@ def test_a_message_with_html_and_no_text_goes_as_html_alone(mailbox: Mailbox) ->
 def test_a_message_without_text_nor_html_is_refused_before_any_connection(
     mailbox: Mailbox,
 ) -> None:
-    with pytest.raises(SmtpError, match=re.escape("a message has a text or an HTML body")):
+    with pytest.raises(SmtpError, match=r"^a message has a text or an HTML body$"):
         SmtpClient(Egress.ANY, timeout=5).send(
             mailbox.url(), sender="flows@example.com", to=["ops@example.com"], subject="T"
         )
     assert mailbox.commands == []
+
+
+def test_starttls_sends_the_message_to_a_server_whose_certificate_has_its_name(
+    mailbox: Mailbox, certificates: tuple[str, ssl.SSLContext]
+) -> None:
+    ca_file, mailbox.tls = certificates
+    mailbox.offers = ["STARTTLS"]
+    send(far(mailbox, ca_file), mailbox.url("relay.test"))
+    assert "STARTTLS" in mailbox.commands
+    assert len(mailbox.messages) == 1
+
+
+def test_smtps_sends_the_message_to_a_server_whose_certificate_has_its_name(
+    mailbox: Mailbox, certificates: tuple[str, ssl.SSLContext]
+) -> None:
+    ca_file, mailbox.tls = certificates
+    mailbox.implicit_tls = True
+    send(far(mailbox, ca_file), mailbox.url("relay.test").replace("smtp://", "smtps://"))
+    assert len(mailbox.messages) == 1
+
+
+def test_the_name_and_the_connection_get_the_port_and_the_timeout(mailbox: Mailbox) -> None:
+    resolved: list[int] = []
+    connected: list[tuple[int, float]] = []
+
+    def resolve(_host: str, port: int) -> Sequence[IpAddress]:
+        resolved.append(port)
+        return [ipaddress.ip_address("127.0.0.1")]
+
+    def connect(_address: IpAddress, port: int, timeout: float) -> socket.socket:
+        connected.append((port, timeout))
+        return socket.create_connection(("127.0.0.1", mailbox.port), timeout=timeout)
+
+    send(SmtpClient(Egress.ANY, timeout=7, resolve=resolve, connect=connect), mailbox.url())
+    assert resolved == [mailbox.port]
+    assert connected == [(mailbox.port, 7)]
+
+
+def test_a_refusal_answer_that_is_not_utf_8_stays_readable(mailbox: Mailbox) -> None:
+    mailbox.refused, mailbox.refusal = {"gone@example.com"}, b"550 utilisateur \xe9tranger"
+    sent = SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com", "gone@example.com"],
+        subject="T",
+        text="x",
+    )
+    assert sent.refused == {"gone@example.com": "550 utilisateur \ufffdtranger"}
+
+
+def far_addresses(mailbox: Mailbox, answering: set[str]) -> SmtpClient:
+    """A client for which `relay.test` has two addresses; those in `answering`
+    reach the mailbox, the others refuse the connection."""
+
+    def resolve(_host: str, _port: int) -> Sequence[IpAddress]:
+        return [ipaddress.ip_address("203.0.113.5"), ipaddress.ip_address("203.0.113.6")]
+
+    def connect(address: IpAddress, _port: int, timeout: float) -> socket.socket:
+        if str(address) not in answering:
+            raise ConnectionRefusedError(f"refused by {address}")
+        return socket.create_connection(("127.0.0.1", mailbox.port), timeout=timeout)
+
+    plain = AllowedHosts.parse("relay.test")
+    return SmtpClient(Egress.ANY, plain=plain, timeout=5, resolve=resolve, connect=connect)
+
+
+def test_an_address_that_does_not_answer_gives_way_to_the_next(mailbox: Mailbox) -> None:
+    send(far_addresses(mailbox, {"203.0.113.6"}), mailbox.url("relay.test"))
+    assert len(mailbox.messages) == 1
+
+
+def test_when_no_address_answers_the_error_gives_each_failure(mailbox: Mailbox) -> None:
+    with pytest.raises(
+        SmtpError,
+        match=re.escape(
+            f"relay.test:{mailbox.port}: no connection "
+            "(203.0.113.5: refused by 203.0.113.5; 203.0.113.6: refused by 203.0.113.6)"
+        ),
+    ):
+        send(far_addresses(mailbox, set()), mailbox.url("relay.test"))
+
+
+def test_the_allowed_hosts_check_the_port_too(mailbox: Mailbox) -> None:
+    allowed = AllowedHosts.parse("relay.test:25")
+    assert allowed is not None
+    with pytest.raises(EgressError, match=re.escape(f"relay.test:{mailbox.port}")):
+        send(far(mailbox, allowed=allowed), mailbox.url("relay.test"))
+    assert mailbox.commands == []
+
+
+def test_a_user_without_a_password_logs_in_with_an_empty_one(mailbox: Mailbox) -> None:
+    mailbox.offers = ["AUTH PLAIN"]
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot@"))
+    assert "\0bot\0" in mailbox.commands
+
+
+@pytest.mark.parametrize("scheme", ["smtp", "smtps"])
+def test_a_server_whose_certificate_has_another_name_gets_nothing(
+    mailbox: Mailbox, certificates: tuple[str, ssl.SSLContext], scheme: str
+) -> None:
+    ca_file, mailbox.tls = certificates
+    mailbox.offers, mailbox.implicit_tls = ["STARTTLS"], scheme == "smtps"
+    url = mailbox.url("elsewhere.test").replace("smtp://", f"{scheme}://")
+    with pytest.raises(SmtpError, match=re.escape("certificate verify failed")):
+        send(far(mailbox, ca_file), url)
+    assert mailbox.messages == []
