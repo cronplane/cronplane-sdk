@@ -1,7 +1,11 @@
 /** The HTTP client and its guard against SSRF on a shared worker. */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createTcpServer, type Server as NetServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createServer as createTlsServer, type TLSSocket } from "node:tls";
 
 import {
   ActionError,
@@ -325,14 +329,49 @@ async function tcpServer(serve: (socket: Socket) => void): Promise<[NetServer, n
   return [tcp, typeof address === "object" && address !== null ? address.port : 0];
 }
 
+/** A TLS server on 127.0.0.1 whose certificate is for `san`; a client trusts it through `caFile`. */
+async function tlsServer(san: string, serve: (socket: TLSSocket) => void): Promise<{ port: number; caFile: string; close: () => void }> {
+  const folder = mkdtempSync(join(tmpdir(), "tls-"));
+  const made = Bun.spawnSync(
+    [
+      "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=server",
+      "-addext", `subjectAltName=${san}`, "-keyout", join(folder, "key.pem"), "-out", join(folder, "cert.pem"),
+    ],
+    { timeout: 30_000 },
+  );
+  if (made.exitCode !== 0) {
+    rmSync(folder, { recursive: true });
+    throw new Error(`openssl: ${made.stderr.toString()}`);
+  }
+  const server = createTlsServer({ key: readFileSync(join(folder, "key.pem")), cert: readFileSync(join(folder, "cert.pem")) }, serve);
+  await new Promise<void>((listening) => {
+    server.listen(0, "127.0.0.1", () => {
+      listening();
+    });
+  });
+  const address = server.address();
+  return {
+    port: typeof address === "object" && address !== null ? address.port : 0,
+    caFile: join(folder, "cert.pem"),
+    close: () => {
+      server.close();
+      rmSync(folder, { recursive: true });
+    },
+  };
+}
+
 describe("errors", () => {
   let server: Server;
   const closing: NetServer[] = [];
+  const ending: (() => void)[] = [];
   beforeEach(async () => {
     server = await Server.start();
   });
   afterEach(async () => {
     closing.splice(0).forEach((tcp) => tcp.close());
+    ending.splice(0).forEach((end) => {
+      end();
+    });
     await server.stop();
   });
 
@@ -369,6 +408,12 @@ describe("errors", () => {
       closing.push(tcp);
       const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
       return client.get(`https://api.test:${String(port)}${SECRET_PATH}`);
+    },
+    "TLS name mismatch": async () => {
+      const tls = await tlsServer("DNS:other.test", () => undefined);
+      ending.push(tls.close);
+      const client = new HttpClient(Egress.Any, { caFile: tls.caFile, resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+      return client.get(`https://api.test:${String(tls.port)}${SECRET_PATH}`);
     },
     "TLS without answer": async () => {
       const [tcp, port] = await tcpServer(() => undefined);
@@ -428,6 +473,11 @@ describe("errors", () => {
   test.each(["no connection", "not JSON"])("a failure keeps the error it comes from: %s", async (name) => {
     const error = await caught(failures[name]?.() ?? Promise.resolve());
     expect(error instanceof Error && error.cause instanceof Error).toBe(true);
+  });
+
+  test("a connection failure keeps the code of the error it comes from", async () => {
+    const error = await caught(failures["no connection"]?.() ?? Promise.resolve());
+    expect(error instanceof Error && error.cause).toEqual(expect.objectContaining({ code: "ECONNREFUSED" }));
   });
 
   test("a name that does not resolve keeps the error of the resolver", async () => {
@@ -551,5 +601,26 @@ describe("connection errors, the only HTTP failures an action can try again", ()
   test("a name without address is a connection error", async () => {
     const client = new HttpClient(Egress.Any, { resolve: resolver({}) });
     await rejects(client.get("http://nowhere.test/"), HttpConnectionError);
+  });
+});
+
+describe("https", () => {
+  /** The failure of a request to a server whose certificate is for `san`. */
+  async function refusal(san: string, url: (port: number) => string): Promise<unknown> {
+    const tls = await tlsServer(san, () => undefined);
+    try {
+      return await caught(client(tls.caFile).get(url(tls.port)));
+    } finally {
+      tls.close();
+    }
+  }
+
+  const client = (caFile: string): HttpClient =>
+    new HttpClient(Egress.Any, { caFile, resolve: resolver({ "api.test": ["127.0.0.1"], "127.0.0.1": ["127.0.0.1"] }) });
+
+  test("keeps the slashes of the error it comes from when the URL has no path", async () => {
+    const error = await refusal("DNS:other.test", (port) => `https://api.test:${String(port)}/`);
+    const cause = error instanceof Error ? error.cause : undefined;
+    expect(cause instanceof Error ? cause.message : "").toContain("/");
   });
 });

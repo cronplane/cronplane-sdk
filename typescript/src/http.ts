@@ -214,7 +214,8 @@ export class HttpClient {
           return;
         }
         const failed = isConnectionFailure(e) ? HttpConnectionError : HttpError;
-        reject(new failed(`${request.method} ${target.origin}: ${String(e)}`, { cause: e }));
+        const cause = withoutTarget(e, target);
+        reject(new failed(`${request.method} ${target.origin}: ${cause.message}`, { cause }));
       };
       const heard = (): void => {
         clearTimeout(silence);
@@ -260,6 +261,24 @@ export class HttpClient {
       heard();
     });
   }
+}
+
+/**
+ * An error that says what `e` says, without the path and query of `target`,
+ * with its code: Bun 1.2 and 1.3 put the whole URL in a `path` and in some messages.
+ */
+function withoutTarget(e: unknown, target: URL): Error {
+  const copy = new Error(withoutPath(String(e), target));
+  if (e instanceof Error && "code" in e) {
+    Object.assign(copy, { code: e.code });
+  }
+  return copy;
+}
+
+/** `text` without the path and the query of `target`, which can hold a secret. */
+function withoutPath(text: string, target: URL): string {
+  const part = `${target.pathname}${target.search}`;
+  return part === "/" ? text : text.split(part).join("");
 }
 
 /** The codes of a connection refused, lost or cut. */
