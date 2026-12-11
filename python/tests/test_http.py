@@ -5,10 +5,13 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
+import ssl
 import struct
+import subprocess
 import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -625,3 +628,52 @@ def test_only_a_failure_of_the_connection_is_a_connection_error(name: str, serve
     with pytest.raises(ActionError) as failed:
         FAILURES[name](server)()
     assert isinstance(failed.value, HttpConnectionError) == (name in CONNECTION_FAILURES)
+
+
+@contextmanager
+def tls_server(folder: Path, san: str) -> Generator[tuple[int, str]]:
+    """A TLS server on 127.0.0.1, whose certificate is for `san`, that answers one request:
+    its port and the file a client trusts it through."""
+    key, cert = folder / "key.pem", folder / "cert.pem"
+    subprocess.run(  # noqa: S603 - a fixed command
+        [
+            *("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"),
+            *("-subj", "/CN=server", "-addext", f"subjectAltName={san}"),
+            *("-keyout", str(key), "-out", str(cert)),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    listener = socket.create_server(("127.0.0.1", 0))
+    # A client that fails before it connects leaves no request to wait for.
+    listener.settimeout(5)
+
+    def serve() -> None:
+        try:
+            connection, _ = listener.accept()
+            with context.wrap_socket(connection, server_side=True) as tls:
+                tls.recv(65536)
+                tls.sendall(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+        except OSError:
+            return  # a refused handshake or no client: the test reads the client side
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        yield listener.getsockname()[1], str(cert)
+    finally:
+        thread.join()
+        listener.close()
+
+
+def _client(ca_file: str) -> HttpClient:
+    names = {"api.test": ["127.0.0.1"], "127.0.0.1": ["127.0.0.1"]}
+    return HttpClient(Egress.ANY, ca_file=ca_file, resolve=resolver(names))
+
+
+def test_https_reaches_a_server_whose_certificate_names_the_address(tmp_path: Path) -> None:
+    with tls_server(tmp_path, "IP:127.0.0.1") as (port, ca_file):
+        assert _client(ca_file).get(f"https://127.0.0.1:{port}/").status == 200

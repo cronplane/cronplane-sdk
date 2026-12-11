@@ -18,7 +18,7 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import type { LookupFunction } from "node:net";
+import { isIP, type LookupFunction } from "node:net";
 
 import { isPublic } from "./address.ts";
 import { ActionError, EgressError, HttpConnectionError, HttpError } from "./errors.ts";
@@ -236,7 +236,8 @@ export class HttpClient {
           path: `${target.pathname}${target.search}`,
           headers: request.headers,
           lookup,
-          servername: host,
+          // TLS names no address; without a name, Bun checks the certificate against the Host header.
+          ...(isIP(host) === 0 ? { servername: host } : {}),
           ...(this.ca === undefined ? {} : { ca: this.ca }),
           agent: false,
         },

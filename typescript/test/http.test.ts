@@ -663,6 +663,11 @@ describe("https", () => {
     expect(await serverNames("DNS:api.test", (port) => `https://api.test:${String(port)}/`)).toEqual(["api.test"]);
   });
 
+  test("reaches an address that its certificate names, and says no name", async () => {
+    const [name] = await serverNames("IP:127.0.0.1", (port) => `https://127.0.0.1:${String(port)}/`);
+    expect(name === undefined || name === false || name === null).toBe(true);
+  });
+
   test("keeps the slashes of the error it comes from when the URL has no path", async () => {
     const error = await refusal("DNS:other.test", (port) => `https://api.test:${String(port)}/`);
     const cause = error instanceof Error ? error.cause : undefined;
