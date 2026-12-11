@@ -13,6 +13,7 @@ import socketserver
 import ssl
 import subprocess
 import threading
+import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from email.message import EmailMessage
@@ -24,6 +25,7 @@ from cronplane_actions import (
     Attachment,
     Egress,
     EgressError,
+    SentMessage,
     SmtpClient,
     SmtpError,
 )
@@ -42,6 +44,10 @@ class Mailbox:
     #: Its answer to a refused recipient.
     refusal: bytes = b"550 no such user"
     commands: list[str] = field(default_factory=list[str])
+    #: The name each client gave after EHLO.
+    hellos: list[str] = field(default_factory=list[str])
+    #: Each MAIL command, whole.
+    mails: list[str] = field(default_factory=list[str])
     messages: list[tuple[str, list[str], EmailMessage]] = field(
         default_factory=list[tuple[str, list[str], EmailMessage]]
     )
@@ -94,6 +100,7 @@ def mailbox() -> Iterator[Mailbox]:
                 verb = line.split(" ")[0].upper()
                 box.commands.append(verb)
                 if verb == "EHLO":
+                    box.hellos.append(line.partition(" ")[2])
                     self.say("250-local")
                     for extension in box.offers:
                         self.say(f"250-{extension}")
@@ -104,6 +111,7 @@ def mailbox() -> Iterator[Mailbox]:
                         return
                     self.secure()
                 elif verb == "MAIL":
+                    box.mails.append(line)
                     sender, recipients = line.partition("<")[2].partition(">")[0], []
                     self.say("250 ok")
                 elif verb == "RCPT":
@@ -319,9 +327,13 @@ def test_a_server_that_does_not_answer_is_an_error() -> None:
         send(SmtpClient(Egress.ANY, timeout=5), f"smtp://127.0.0.1:{port}")
 
 
-def test_a_refusal_of_the_server_is_an_error(mailbox: Mailbox) -> None:
+def test_a_refusal_of_every_recipient_is_an_error_that_names_each(mailbox: Mailbox) -> None:
     mailbox.refused = {"ops@example.com", "dev@example.com"}
-    with pytest.raises(SmtpError, match=re.escape("no such user")):
+    why = (
+        "the server refused every recipient: ops@example.com (550 no such user), "
+        "dev@example.com (550 no such user)"
+    )
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
         send(SmtpClient(Egress.ANY, timeout=5), mailbox.url())
 
 
@@ -420,7 +432,7 @@ def test_a_message_without_a_reply_address_has_no_reply_to_header(mailbox: Mailb
 def test_a_copy_or_a_reply_address_on_two_lines_is_refused_before_any_connection(
     mailbox: Mailbox, cc: list[str], reply_to: str | None
 ) -> None:
-    with pytest.raises(SmtpError, match=re.escape("a header that is not one line")):
+    with pytest.raises(SmtpError, match=re.escape("is not one address")):
         SmtpClient(Egress.ANY, timeout=5).send(
             mailbox.url(),
             sender="flows@example.com",
@@ -495,7 +507,7 @@ def fixed_stamps(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "cronplane_actions._smtp.formatdate", lambda: "Thu, 10 Dec 2026 09:00:00 -0000"
     )
-    monkeypatch.setattr("cronplane_actions._smtp.make_msgid", lambda: "<1@flows.example.com>")
+    monkeypatch.setattr("cronplane_actions._smtp.uuid4", lambda: uuid.UUID(int=1))
 
 
 def send_rates(client: SmtpClient, mailbox: Mailbox) -> None:
@@ -600,7 +612,24 @@ def test_a_display_name_with_accents_arrives_readable(mailbox: Mailbox) -> None:
 
 
 @pytest.mark.parametrize(
-    "item", ["ops@example.com, dev@example.com", "Smith, Bob <bob@example.com>", "ops", ""]
+    "item",
+    [
+        "ops@example.com, dev@example.com",
+        "Smith, Bob <bob@example.com>",
+        "ops",
+        "",
+        "a,b@example.com",
+        "x;y@example.com",
+        "c@example.com\x00",
+        "a(b)@example.com",
+        'a"b@example.com',
+        "group:a@example.com",
+        "Ops <group:a@example.com>",
+        "a@example.com:",
+        "a@[IPv6:2001:db8::1]",
+        "a\\b@example.com",
+        "Ops <a@example.com\\>",
+    ],
 )
 def test_an_item_that_is_not_one_address_is_refused_before_any_connection(
     mailbox: Mailbox, item: str
@@ -760,3 +789,280 @@ def test_a_server_whose_certificate_has_another_name_gets_nothing(
     with pytest.raises(SmtpError, match=re.escape("certificate verify failed")):
         send(far(mailbox, ca_file), url)
     assert mailbox.messages == []
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/csv\r\nBcc: all@example.com",
+        "text/csv; charset=utf-8",
+        "csv",
+        "",
+        f"text/{'x' * 128}",
+        f"{'x' * 128}/csv",
+    ],
+)
+def test_an_attachment_type_that_is_not_type_subtype_is_refused_before_any_connection(
+    mailbox: Mailbox, content_type: str
+) -> None:
+    with pytest.raises(
+        SmtpError, match=rf"^{re.escape(f'{content_type!r} is not a media type (type/subtype)')}$"
+    ):
+        SmtpClient(Egress.ANY, timeout=5).send(
+            mailbox.url(),
+            sender="flows@example.com",
+            to=["ops@example.com"],
+            subject="T",
+            text="x",
+            attachments=[Attachment("a.csv", content_type, b"a")],
+        )
+    assert mailbox.commands == []
+
+
+@pytest.mark.parametrize("content_type", [f"application/vnd.{'x' * 123}", f"{'x' * 127}/csv"])
+def test_a_media_type_has_127_characters_on_each_side_at_most(
+    mailbox: Mailbox, content_type: str
+) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="T",
+        text="x",
+        attachments=[Attachment("a.bin", content_type, b"a")],
+    )
+    [attached] = list(mailbox.messages[0][2].iter_attachments())
+    assert attached.get_content_type() == content_type
+
+
+def sending(mailbox: Mailbox, **parts: object) -> object:
+    """Sends a message to the mailbox: these parts over a plain one."""
+    message: dict[str, object] = {
+        "sender": "flows@example.com",
+        "to": ["ops@example.com"],
+        "subject": "T",
+        "text": "x",
+    }
+    return SmtpClient(Egress.ANY, timeout=5).send(mailbox.url(), **{**message, **parts})  # pyright: ignore[reportArgumentType] # each part has the type of its parameter
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        'x"\r\nBcc: e@example.com',
+        "a\x00.csv",
+        "a\t.csv",
+        "a\x1f.csv",
+        "a\x7f.csv",
+        "a\x9f.csv",
+        "\ud800.csv",
+        "a\udc00.csv",
+    ],
+)
+def test_an_attachment_name_with_a_control_character_or_a_lone_surrogate_is_refused(
+    mailbox: Mailbox, name: str
+) -> None:
+    why = f"{name!r} is not a file name: it has a control character or an unpaired surrogate"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox, attachments=[Attachment(name, "text/csv", b"a")])
+    assert mailbox.commands == []
+
+
+@pytest.mark.parametrize("name", ["a b.csv", "a\xa0b.csv", "\U0001f600.csv"])
+def test_an_attachment_name_of_printable_characters_goes(mailbox: Mailbox, name: str) -> None:
+    sending(mailbox, attachments=[Attachment(name, "text/csv", b"a")])
+    [attached] = list(mailbox.messages[0][2].iter_attachments())
+    assert attached.get_filename() == name
+
+
+@pytest.mark.parametrize("content_type", ["multipart/mixed", "message/rfc822", "Multipart/Mixed"])
+def test_a_multipart_or_a_message_is_no_type_of_attachment(
+    mailbox: Mailbox, content_type: str
+) -> None:
+    why = f"{content_type!r} is no type of a file: multipart/… and message/… are not"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox, attachments=[Attachment("a.eml", content_type, b"a")])
+    assert mailbox.commands == []
+
+
+@pytest.mark.parametrize(
+    "content_type", ["multipartx/mixed", "messages/a", "application/message", "xmessage/a"]
+)
+def test_a_type_near_multipart_or_message_goes(mailbox: Mailbox, content_type: str) -> None:
+    sending(mailbox, attachments=[Attachment("a.bin", content_type, b"a")])
+    [attached] = list(mailbox.messages[0][2].iter_attachments())
+    assert attached.get_content_type() == content_type
+
+
+@pytest.mark.parametrize("name", ["Acme: Billing", "Acme (x", "J. Smith", "a[b]"])
+def test_an_ascii_display_name_with_a_special_character_is_quoted(
+    mailbox: Mailbox, name: str
+) -> None:
+    sending(mailbox, sender=f"{name} <billing@example.com>")
+    [address] = mailbox.messages[0][2]["From"].addresses
+    assert (address.display_name, address.addr_spec) == (name, "billing@example.com")
+    assert f'"{name}" <billing@example.com>'.encode() in mailbox.raw[0]
+
+
+def test_a_display_name_with_accents_and_a_special_character_arrives_readable(
+    mailbox: Mailbox,
+) -> None:
+    sending(mailbox, sender="Équipe: Données <data@example.com>")
+    [address] = mailbox.messages[0][2]["From"].addresses
+    assert (address.display_name, address.addr_spec) == ("Équipe: Données", "data@example.com")
+
+
+def test_the_message_id_is_in_the_domain_of_the_sender_and_names_no_machine(
+    mailbox: Mailbox,
+) -> None:
+    sent = sending(mailbox, sender="Robot <robot@example.org>")
+    assert isinstance(sent, SentMessage)
+    assert re.fullmatch(r"<[0-9a-f-]{36}@example\.org>", sent.message_id)
+
+
+def test_the_client_says_localhost_after_ehlo_and_never_the_name_of_its_machine(
+    mailbox: Mailbox,
+) -> None:
+    sending(mailbox)
+    assert mailbox.hellos == ["localhost"]
+
+
+def test_a_recipient_named_twice_gets_the_message_once(mailbox: Mailbox) -> None:
+    sending(mailbox, to=["ops@example.com"], cc=["Ops <ops@example.com>"], bcc=["ops@example.com"])
+    assert mailbox.commands.count("RCPT") == 1
+    assert mailbox.messages[0][1] == ["ops@example.com"]
+
+
+def test_a_refused_recipient_named_twice_is_every_recipient(mailbox: Mailbox) -> None:
+    mailbox.refused = {"gone@example.com"}
+    why = "the server refused every recipient: gone@example.com (550 no such user)"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox, to=["gone@example.com"], cc=["gone@example.com"])
+    assert "DATA" not in mailbox.commands
+
+
+def test_a_header_line_has_998_characters_at_most(mailbox: Mailbox) -> None:
+    # A name of one word goes alone on its line, after a space.
+    sending(mailbox, sender=f"{'N' * 997} <flows@example.com>")
+    why = "the message has a header line over 998 characters"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox, sender=f"{'N' * 998} <flows@example.com>")
+    assert len(mailbox.messages) == 1
+    assert mailbox.commands.count("EHLO") == 1
+
+
+LONG_FILE = f"{'f' * 1200}.csv"
+LONG_ACCENTED_FILE = f"{'é' * 600}.csv"
+
+
+@pytest.mark.parametrize(
+    ("parts", "where", "value"),
+    [
+        ({"subject": ("mot " * 300).strip()}, "Subject", ("mot " * 300).strip()),
+        ({"subject": "x" * 1200}, "Subject", "x" * 1200),
+        (
+            {"sender": f"{('Nom ' * 300).strip()} <flows@example.com>"},
+            "From",
+            f"{('Nom ' * 300).strip()} <flows@example.com>",
+        ),
+        ({"attachments": [Attachment(LONG_FILE, "text/csv", b"a")]}, "file", LONG_FILE),
+        (
+            {"attachments": [Attachment(LONG_ACCENTED_FILE, "text/csv", b"a")]},
+            "file",
+            LONG_ACCENTED_FILE,
+        ),
+    ],
+    ids=[
+        "subject of words",
+        "subject of one word",
+        "name of words",
+        "file name",
+        "accented file name",
+    ],
+)
+def test_a_long_header_is_folded_and_arrives_whole(
+    mailbox: Mailbox, parts: dict[str, object], where: str, value: str
+) -> None:
+    sending(mailbox, **parts)
+    kept = mailbox.messages[0][2]
+    assert all(len(line) <= 78 for line in mailbox.raw[0].split(b"\r\n\r\n")[0].split(b"\r\n"))
+    if where == "file":
+        [attached] = list(kept.iter_attachments())
+        assert attached.get_filename() == value
+    else:
+        assert str(kept[where]) == value
+
+
+@pytest.mark.parametrize("part", ["sender", "to", "cc", "bcc", "reply_to"])
+def test_an_address_with_accents_needs_a_server_that_offers_smtputf8(
+    mailbox: Mailbox, part: str
+) -> None:
+    parts: dict[str, object] = {"sender": "flows@example.com", "to": ["ops@example.com"]}
+    parts[part] = "andré@example.com" if part in {"sender", "reply_to"} else ["andré@example.com"]
+    why = (
+        f"127.0.0.1:{mailbox.port}: an address has non-ASCII characters, and the server "
+        "does not offer SMTPUTF8"
+    )
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        sending(mailbox, **parts)
+    assert mailbox.mails == []
+
+
+def test_an_address_with_accents_goes_to_a_server_that_offers_smtputf8(mailbox: Mailbox) -> None:
+    mailbox.offers = ["SMTPUTF8", "8BITMIME"]
+    sending(mailbox, to=["andré@example.com"])
+    assert " SMTPUTF8" in mailbox.mails[0]
+    assert mailbox.messages[0][1] == ["andré@example.com"]
+
+
+def test_a_long_address_goes_whole_on_a_line_of_its_own(mailbox: Mailbox) -> None:
+    address = f"{'a' * 90}@example.com"
+    sending(mailbox, to=[address])
+    assert mailbox.messages[0][1] == [address]
+    assert f"\r\nTo:\r\n {address}\r\n".encode() in mailbox.raw[0]
+
+
+def test_a_quoted_display_name_is_kept_as_written(mailbox: Mailbox) -> None:
+    sending(mailbox, sender='"Smith, Bob" <bob@example.com>')
+    assert mailbox.raw[0].startswith(b'From: "Smith, Bob" <bob@example.com>\r\n')
+
+
+def subject_lines(raw: bytes) -> list[bytes]:
+    """The lines of the Subject header of a message as sent."""
+    lines = raw.partition(b"\r\n\r\n")[0].split(b"\r\n")
+    start = next(index for index, line in enumerate(lines) if line.startswith(b"Subject:"))
+    end = next(
+        (
+            index
+            for index, line in enumerate(lines[start + 1 :], start + 1)
+            if not line.startswith(b" ")
+        ),
+        len(lines),
+    )
+    return lines[start:end]
+
+
+def test_a_header_line_of_78_characters_stays_whole_and_one_more_is_folded(
+    mailbox: Mailbox,
+) -> None:
+    words = " ".join(["mot"] * 17) + "ab"
+    sending(mailbox, subject=words)
+    sending(mailbox, subject=f"{words}c")
+    assert [len(line) for line in subject_lines(mailbox.raw[0])] == [78]
+    assert len(subject_lines(mailbox.raw[1])) == 2
+    assert all(len(line) <= 78 for line in subject_lines(mailbox.raw[1]))
+
+
+def test_a_word_of_77_characters_goes_as_written_and_one_of_78_is_encoded(
+    mailbox: Mailbox,
+) -> None:
+    sending(mailbox, subject=f"a {'x' * 77}")
+    sending(mailbox, subject=f"a {'x' * 78}")
+    assert f" {'x' * 77}".encode() in subject_lines(mailbox.raw[0])
+    assert b"x" * 78 not in mailbox.raw[1]
+    assert mailbox.messages[1][2]["Subject"] == f"a {'x' * 78}"
+
+
+def test_an_ascii_message_asks_for_no_smtputf8(mailbox: Mailbox) -> None:
+    sending(mailbox)
+    assert [mail.upper() for mail in mailbox.mails] == ["MAIL FROM:<FLOWS@EXAMPLE.COM>"]

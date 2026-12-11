@@ -13,6 +13,13 @@ import { gunzipSync } from "node:zlib";
 import { Action, type Address, type JsonValue, type Resolve } from "../src/index.ts";
 import { isObject, parse } from "../src/json.ts";
 
+/**
+ * Bun 1.4 and later give the error of a failed request. Bun 1.2 and 1.3 give
+ * ECONNREFUSED or ECONNRESET in its place: a TLS failure or an unreadable
+ * answer is then a connection error, and a reset of an SMTP server a close.
+ */
+export const TELLS_FAILURES = Bun.semver.satisfies(Bun.version, ">=1.4");
+
 /** The folder `contract/` of the repository, found from any copy of the tests. */
 export const CONTRACT = findContract(import.meta.dir);
 

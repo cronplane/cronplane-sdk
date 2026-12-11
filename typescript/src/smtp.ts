@@ -78,10 +78,30 @@ const PORTS: ReadonlyMap<string, number> = new Map([
   ["smtp:", 587],
   ["smtps:", 465],
 ]);
-const ADDRESS = /^[^\s<>@]+@[^\s<>@]+$/;
+// One address, alone or after a display name, plain or quoted: the grammar of
+// the Python library too. A comma, a semicolon or a parenthesis in it would
+// make a mail reader see two addresses, or a comment; a colon, a group: smtplib
+// sends `group:a@b` to `a@b`. A backslash escapes the character after it, the
+// `>` of the header too.
+const ADDRESS = /^[^\s<>@,;:()"\\\x00-\x1f\x7f]+@[^\s<>@,;:()"\\\x00-\x1f\x7f]+$/;
 /** `Name <a@b>`: a name, plain or quoted, then an address in angle brackets. */
-const NAMED = /^((?:[^"<>@,;\\\r\n]*)|(?:\s*"(?:[^"\\\r\n]|\\[^\r\n])*"\s*))<([^\s<>@]+@[^\s<>@]+)>$/;
+const NAMED =
+  /^([^"<>@,;\\\x00-\x1f\x7f]*|\s*"(?:[^"\\\x00-\x1f\x7f]|\\[^\x00-\x1f\x7f])*"\s*)<([^\s<>@,;:()"\\\x00-\x1f\x7f]+@[^\s<>@,;:()"\\\x00-\x1f\x7f]+)>$/;
 const ASCII = /^[\x20-\x7e]*$/;
+/** What RFC 5322 keeps out of a plain display name: `Acme: Billing` would read as a group, `Acme (x` as a comment. */
+const SPECIALS = /[()<>[\]:;@\\,."]/;
+/** `type/subtype`, each a restricted name of RFC 6838: 127 characters at most. */
+const MEDIA_TYPE = /^[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}$/;
+/** A C0 or C1 control character, or half of a UTF-16 pair alone: no file name has one. */
+const NOT_IN_A_NAME = /[\x00-\x1f\x7f-\x9f]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
+/** What a quoted string holds as it is: printable ASCII but `"` and `\`. */
+const QUOTABLE = /^[\x20\x21\x23-\x5b\x5d-\x7e]*$/;
+/** The most characters of a line, without its CRLF (RFC 5322 §2.1.1). */
+const MAX_LINE = 998;
+/** The characters of a line a header keeps to when it can be folded. */
+const FOLD_AT = 78;
+/** The characters of the encoded file name in one piece of a parameter: its line stays under 78. */
+const PIECE = 56;
 /** The bytes of UTF-8 one encoded word of a header carries: its line stays under 78 characters. */
 const WORD_BYTES = 39;
 
@@ -116,9 +136,26 @@ function base64(text: string): string {
   return Buffer.from(text, "utf8").toString("base64");
 }
 
-/** A header value: as it is when printable ASCII, else in encoded words of UTF-8. */
+/** A line of a header, folded before the last space that keeps it within 78 characters, else the first one. */
+function folded(line: string): string {
+  const lines: string[] = [];
+  let rest = line;
+  while (rest.length > FOLD_AT) {
+    const before = rest.lastIndexOf(" ", FOLD_AT);
+    const cut = before > 0 ? before : rest.indexOf(" ", 1);
+    if (cut <= 0) {
+      break;
+    }
+    lines.push(rest.slice(0, cut));
+    rest = rest.slice(cut);
+  }
+  lines.push(rest);
+  return lines.join("\r\n");
+}
+
+/** A header value: as it is when printable ASCII of words that fit a line, else in encoded words of UTF-8. */
 function headerValue(value: string): string {
-  if (ASCII.test(value)) {
+  if (ASCII.test(value) && value.split(" ").every((word) => word.length < FOLD_AT)) {
     return value;
   }
   const words: string[] = [];
@@ -139,10 +176,20 @@ function part(type: string, text: string): string {
   return `Content-Type: ${type}; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${lines.join("\r\n")}\r\n`;
 }
 
-/** An address for a header: as written, its name in encoded words when it is not ASCII. */
+/**
+ * An address for a header: as written, its name quoted when it has a special
+ * character, in encoded words when it is not ASCII. A plain name has no quote
+ * nor backslash to escape.
+ */
 function headerAddress(item: string): string {
   const name = NAMED.exec(item)?.[1]?.trim() ?? "";
-  return ASCII.test(name) ? item : `${headerValue(name)} <${bare(item)}>`;
+  if (!ASCII.test(name)) {
+    return `${headerValue(name)} <${bare(item)}>`;
+  }
+  if (name.startsWith('"') || !SPECIALS.test(name)) {
+    return item;
+  }
+  return `"${name}" <${bare(item)}>`;
 }
 
 /** The address of `Name <a@b>` alone, for the envelope. */
@@ -166,6 +213,19 @@ function encoded(message: Message, messageId: string): string {
   if (wrong !== undefined) {
     throw new SmtpError(`${JSON.stringify(wrong)} is not one address (a@example.com or Name <a@example.com>)`);
   }
+  const type = message.attachments?.find(({ contentType }) => !MEDIA_TYPE.test(contentType))?.contentType;
+  if (type !== undefined) {
+    throw new SmtpError(`${JSON.stringify(type)} is not a media type (type/subtype)`);
+  }
+  // RFC 2046: these hold parts of their own, never a file in base64.
+  const holder = message.attachments?.find(({ contentType }) => /^(?:multipart|message)\//i.test(contentType))?.contentType;
+  if (holder !== undefined) {
+    throw new SmtpError(`${JSON.stringify(holder)} is no type of a file: multipart/… and message/… are not`);
+  }
+  const name = message.attachments?.find((attachment) => NOT_IN_A_NAME.test(attachment.name))?.name;
+  if (name !== undefined) {
+    throw new SmtpError(`${JSON.stringify(name)} is not a file name: it has a control character or an unpaired surrogate`);
+  }
   if (message.text === undefined && message.html === undefined) {
     throw new SmtpError("a message has a text or an HTML body");
   }
@@ -181,7 +241,15 @@ function encoded(message: Message, messageId: string): string {
     `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`,
     `Message-ID: ${messageId}`,
     "MIME-Version: 1.0",
-  ].join("\r\n");
+  ]
+    .join("\r\n")
+    .split("\r\n")
+    .map(folded)
+    .join("\r\n");
+  // A name of one long word cannot be folded.
+  if (headers.split("\r\n").some((line) => line.length > MAX_LINE)) {
+    throw new SmtpError(`the message has a header line over ${String(MAX_LINE)} characters`);
+  }
   const content = readable(message);
   const attachments = message.attachments ?? [];
   if (attachments.length === 0) {
@@ -211,12 +279,29 @@ function multipart(subtype: string, parts: readonly string[]): string {
   ].join("\r\n");
 }
 
-/** The `filename` parameter: quoted when printable ASCII, else in UTF-8, percent-encoded (RFC 2231). */
+/**
+ * The `filename` parameter: quoted when printable ASCII without quote nor
+ * backslash, else in UTF-8, percent-encoded (RFC 2231); in pieces on lines
+ * of their own when it does not fit one line.
+ */
 function filename(name: string): string {
-  if (ASCII.test(name)) {
-    return `filename="${name}"`;
+  if (QUOTABLE.test(name) && name.length <= PIECE) {
+    return ` filename="${name}"`;
   }
-  return `filename*=utf-8''${encodeURIComponent(name)}`;
+  // RFC 5987 attr-char: encodeURIComponent leaves ' ( ) * as they are.
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  if (encoded.length <= PIECE) {
+    return ` filename*=utf-8''${encoded}`;
+  }
+  const pieces: string[] = [];
+  for (let start = 0; start < encoded.length; ) {
+    // A piece never splits a %XX.
+    const percent = encoded.lastIndexOf("%", start + PIECE - 1);
+    const end = percent > start + PIECE - 3 ? percent : start + PIECE;
+    pieces.push(encoded.slice(start, end));
+    start = end;
+  }
+  return pieces.map((piece, index) => `\r\n filename*${String(index)}*=${index === 0 ? "utf-8''" : ""}${piece}`).join(";");
 }
 
 /** A file joined to a message, in base64. */
@@ -224,7 +309,7 @@ function attached(attachment: Attachment): string {
   const lines = Buffer.from(attachment.content).toString("base64").match(/.{1,76}/g) ?? [];
   return [
     `Content-Type: ${attachment.contentType}`,
-    `Content-Disposition: attachment; ${filename(attachment.name)}`,
+    `Content-Disposition: attachment;${filename(attachment.name)}`,
     "Content-Transfer-Encoding: base64",
     "",
     `${lines.join("\r\n")}\r\n`,
@@ -419,8 +504,14 @@ export class SmtpClient {
         offered = await session.hello();
       }
       await login(session, server, offered);
-      await session.command(`MAIL FROM:<${sender}>`, [250]);
-      const recipients = [...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map(bare);
+      const envelope = [message.sender, ...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])];
+      const international = [...envelope, ...(message.replyTo === undefined ? [] : [message.replyTo])].some((item) => !ASCII.test(bare(item)));
+      if (international && !offered.includes("SMTPUTF8")) {
+        throw new SmtpError(`${server.host}:${String(server.port)}: an address has non-ASCII characters, and the server does not offer SMTPUTF8`);
+      }
+      await session.command(`MAIL FROM:<${sender}>${international ? " SMTPUTF8" : ""}`, [250]);
+      // Once each: a refusal counted twice would hide that every one was refused.
+      const recipients = [...new Set([...message.to, ...(message.cc ?? []), ...(message.bcc ?? [])].map(bare))];
       const refused = new Map<string, string>();
       for (const recipient of recipients) {
         const reply = await session.ask(`RCPT TO:<${recipient}>`);

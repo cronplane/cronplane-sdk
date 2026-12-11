@@ -10,20 +10,45 @@ clear, it goes to this machine only, or to a host the step names in
 
 from __future__ import annotations
 
+import re
 import smtplib
 import socket
 import ssl
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from email.message import EmailMessage
-from email.utils import formatdate, getaddresses, make_msgid
+from email.utils import formatdate
 from urllib.parse import SplitResult, unquote, urlsplit
+from uuid import uuid4
 
 from ._errors import EgressError, SmtpError
 from ._http import Connect, Egress, Resolve, is_public, system_connect, system_resolve
 from ._network import AllowedHosts, IpAddress, is_loopback
 
 _PORTS = {"smtp": 587, "smtps": 465}
+# The most characters of a line, without its CRLF (RFC 5322 §2.1.1).
+_MAX_LINE = 998
+# `type/subtype`, each a restricted name of RFC 6838: 127 characters at most.
+_MEDIA_TYPE = re.compile(
+    r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}"
+)
+
+# One address, alone or after a display name, plain or quoted: the grammar of
+# the TypeScript library too. A comma, a semicolon or a parenthesis in it would
+# make a mail reader see two addresses, or a comment; a colon, a group: smtplib
+# sends `group:a@b` to `a@b`. A backslash escapes the character after it, the
+# `>` of the header too.
+_ADDRESS = r'[^\s<>@,;:()"\\\x00-\x1f\x7f]+@[^\s<>@,;:()"\\\x00-\x1f\x7f]+'
+_ITEM = re.compile(
+    rf"(?P<alone>{_ADDRESS})"
+    r'|(?P<name>[^"<>@,;\\\x00-\x1f\x7f]*|\s*"(?:[^"\\\x00-\x1f\x7f]|\\[^\x00-\x1f\x7f])*"\s*)'
+    rf"<(?P<address>{_ADDRESS})>"
+)
+# What RFC 5322 keeps out of a plain display name: `Acme: Billing` would
+# read as a group, `Acme (x` as a comment.
+_SPECIALS = re.compile(r'[()<>\[\]:;@\\,."]')
+# A C0 or C1 control character, or half of a UTF-16 pair: no file name has one.
+_NOT_IN_A_NAME = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
 @dataclass(frozen=True)
@@ -58,10 +83,11 @@ class _Pinned(smtplib.SMTP):
     def __init__(self, sock: socket.socket, host: str) -> None:
         # The socket keeps the timeout `connect` gave it: smtplib reads its own
         # only to open a socket.
-        super().__init__()
+        # Without a name, smtplib says the name of this machine after EHLO.
+        super().__init__(local_hostname="localhost")
         self._pinned = sock
-        # STARTTLS checks the certificate against this name, and some Python
-        # versions leave it empty when `connect` is a separate call.
+        # STARTTLS checks the certificate against this name: Python before 3.14
+        # sets it only in `__init__`.
         self._host = host
 
     def _get_socket(self, host: str, port: int, timeout: float) -> socket.socket:
@@ -135,10 +161,17 @@ class SmtpClient:
             attachments=attachments,
         )
         envelope_from = _bare(sender)
-        envelope_to = [_bare(address) for address in [*to, *cc, *bcc]]
+        # Once each: a refusal counted twice would hide that every one was refused.
+        envelope_to = list(dict.fromkeys(_bare(address) for address in [*to, *cc, *bcc]))
+        envelope = [envelope_from, *envelope_to]
         if reply_to is not None:
-            _bare(reply_to)
-        size = len(message.as_bytes(policy=message.policy.clone(linesep="\r\n")))
+            envelope.append(_bare(reply_to))
+        international = not all(address.isascii() for address in envelope)
+        sent = message.as_bytes(policy=message.policy.clone(linesep="\r\n"))
+        # A name of one long word cannot be folded.
+        if any(len(line) > _MAX_LINE for line in sent.partition(b"\r\n\r\n")[0].split(b"\r\n")):
+            raise SmtpError(f"the message has a header line over {_MAX_LINE} characters")
+        size = len(sent)
         if size > self.max_size:
             raise SmtpError(
                 f"the message is {size} bytes, over the {self.max_size} bytes a message may have"
@@ -160,21 +193,29 @@ class SmtpClient:
                 session.starttls(context=ssl.create_default_context(cafile=self.ca_file))
             if server.user is not None:
                 session.login(server.user, server.password or "")
+            session.ehlo_or_helo_if_needed()
+            if international and not session.has_extn("smtputf8"):
+                raise SmtpError(
+                    f"{server.host}:{server.port}: an address has non-ASCII characters, and "
+                    "the server does not offer SMTPUTF8"
+                )
             refused = session.send_message(
                 message,
                 from_addr=envelope_from,
                 to_addrs=envelope_to,
             )
+        except smtplib.SMTPRecipientsRefused as e:
+            each = ", ".join(
+                f"{address} ({answer})" for address, answer in _answers(e.recipients).items()
+            )
+            raise SmtpError(f"the server refused every recipient: {each}") from e
         except (OSError, smtplib.SMTPException) as e:
             raise SmtpError(f"{server.host}:{server.port}: {e}") from e
         finally:
             session.close()
         return SentMessage(
             message_id=str(message["Message-ID"]),
-            refused={
-                address: f"{code} {answer.decode(errors='replace')}"
-                for address, (code, answer) in refused.items()
-            },
+            refused=_answers(refused),
         )
 
     def _checked(self, server: _Server) -> Sequence[IpAddress]:
@@ -231,19 +272,22 @@ def _message(  # noqa: PLR0913 # the parts of a message, each named
 ) -> EmailMessage:
     if not to:
         raise SmtpError("a message has one recipient at least")
+    for attachment in attachments:
+        _check(attachment)
     message = EmailMessage()
     try:
-        message["From"] = sender
-        message["To"] = ", ".join(to)
+        message["From"] = _header(sender)
+        message["To"] = ", ".join(map(_header, to))
         if cc:
-            message["Cc"] = ", ".join(cc)
+            message["Cc"] = ", ".join(map(_header, cc))
         if reply_to is not None:
-            message["Reply-To"] = reply_to
+            message["Reply-To"] = _header(reply_to)
         message["Subject"] = subject
     except ValueError as e:
         raise SmtpError(f"the message has a header that is not one line: {e}") from e
     message["Date"] = formatdate()
-    message["Message-ID"] = make_msgid()
+    # The domain of the sender: make_msgid gives the name of this machine.
+    message["Message-ID"] = f"<{uuid4()}@{_bare(sender).rpartition('@')[2]}>"
     if text is None:
         if html is None:
             raise SmtpError("a message has a text or an HTML body")
@@ -260,13 +304,51 @@ def _message(  # noqa: PLR0913 # the parts of a message, each named
     return message
 
 
+def _check(attachment: Attachment) -> None:
+    """Refuses an attachment that would break the message."""
+    if _MEDIA_TYPE.fullmatch(attachment.content_type) is None:
+        raise SmtpError(f"{attachment.content_type!r} is not a media type (type/subtype)")
+    if attachment.content_type.lower().startswith(("multipart/", "message/")):
+        # RFC 2046: these hold parts of their own, never a file in base64.
+        raise SmtpError(
+            f"{attachment.content_type!r} is no type of a file: multipart/… and message/… are not"
+        )
+    if _NOT_IN_A_NAME.search(attachment.name) is not None:
+        raise SmtpError(
+            f"{attachment.name!r} is not a file name: it has a control character or an "
+            "unpaired surrogate"
+        )
+
+
+def _answers(refused: Mapping[str, tuple[int, bytes]]) -> dict[str, str]:
+    """The answer to each refused recipient, as the server wrote it."""
+    return {
+        address: f"{code} {answer.decode(errors='replace')}"
+        for address, (code, answer) in refused.items()
+    }
+
+
+def _item(item: str) -> re.Match[str]:
+    """`item` read: one address, alone or after a display name."""
+    found = _ITEM.fullmatch(item)
+    if found is None:
+        raise SmtpError(f"{item!r} is not one address (a@example.com or Name <a@example.com>)")
+    return found
+
+
 def _bare(item: str) -> str:
     """The address of `Name <a@b>`, for the envelope: a name with accents
     there would need SMTPUTF8, which few servers offer. `item` holds one
     address: `a@b, c@d` or `Smith, Bob <b@c>` would send to a part of it."""
-    found = getaddresses([item])
-    match found:
-        case [(_, address)] if "@" in address:
-            return address
-        case _:
-            raise SmtpError(f"{item!r} is not one address (a@example.com or Name <a@example.com>)")
+    found = _item(item)
+    return found["alone"] or found["address"]
+
+
+def _header(item: str) -> str:
+    """`item` for a header: as written, its display name quoted when it has
+    a special character. A plain name has no quote nor backslash to escape."""
+    found = _item(item)
+    name = (found["name"] or "").strip()
+    if name.startswith('"') or _SPECIALS.search(name) is None:
+        return item
+    return f'"{name}" <{found["address"]}>'

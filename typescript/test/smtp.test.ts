@@ -18,7 +18,7 @@ import {
   SmtpError,
   type SmtpOptions,
 } from "../src/index.ts";
-import { rejects, resolver } from "./helpers.ts";
+import { rejects, resolver, TELLS_FAILURES } from "./helpers.ts";
 
 /** A message a mailbox kept. */
 interface Kept {
@@ -83,10 +83,36 @@ function attachmentsOf(raw: string): { name: string; type: string; content: stri
     .filter((leaf) => leaf.headers.get("content-disposition")?.startsWith("attachment") === true)
     .map((leaf) => {
       const disposition = leaf.headers.get("content-disposition") ?? "";
-      const encoded = disposition.split("filename*=utf-8''")[1];
-      const name = encoded === undefined ? between(disposition, 'filename="', '"') : decodeURIComponent(encoded);
-      return { name, type: (leaf.headers.get("content-type") ?? "").split(";")[0] ?? "", content: leaf.body.toString("utf8") };
+      return { name: filenameOf(disposition), type: (leaf.headers.get("content-type") ?? "").split(";")[0] ?? "", content: leaf.body.toString("utf8") };
     });
+}
+
+/** The file name of a Content-Disposition: quoted, encoded (RFC 2231), or in encoded pieces. */
+function filenameOf(disposition: string): string {
+  const pieces = [...disposition.matchAll(/filename\*(\d+)\*=([^;\s]*)/g)]
+    .sort((a, b) => Number(a[1]) - Number(b[1]))
+    .map((piece) => piece[2] ?? "");
+  if (pieces.length > 0) {
+    // RFC 2231: each piece is decoded alone, its octets then joined.
+    return Buffer.concat(pieces.map((piece, index) => octets(index === 0 ? piece.replace(/^utf-8''/, "") : piece))).toString("utf8");
+  }
+  const encoded = disposition.split("filename*=utf-8''")[1];
+  return encoded === undefined ? between(disposition, 'filename="', '"') : decodeURIComponent(encoded);
+}
+
+/** The octets of a piece of an encoded parameter. */
+function octets(piece: string): Buffer {
+  if (/%(?![0-9A-F]{2})/.test(piece)) {
+    throw new Error(`a piece splits a %XX: ${piece}`);
+  }
+  return Buffer.from(piece.replaceAll(/%([0-9A-F]{2})/g, (_code, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))), "latin1");
+}
+
+/** A header value unfolded, its encoded words decoded. */
+function decodedHeader(value: string): string {
+  return value
+    .replaceAll("?= =?", "?==?")
+    .replaceAll(/=\?utf-8\?B\?([^?]*)\?=/g, (_word, text: string) => Buffer.from(text, "base64").toString("utf8"));
 }
 
 function listening(server: NetServer): Promise<number> {
@@ -110,6 +136,10 @@ class Mailbox {
   name = "local";
   /** It sends its greeting in two pieces. */
   stutters = false;
+  /** The name each client gave after EHLO. */
+  readonly hellos: string[] = [];
+  /** Each MAIL command, whole. */
+  readonly mails: string[] = [];
   /** The server names TLS clients asked for. */
   readonly servernames: (string | false | null)[] = [];
   /** The recipients it refuses, with `550 no such user`. */
@@ -213,6 +243,7 @@ class Mailbox {
           say(forced);
         }
       } else if (verb === "EHLO") {
+        this.hellos.push(line.split(" ")[1] ?? "");
         say([`250-${this.name}`, ...this.offers.map((extension) => `250-${extension}`), "250 HELP"].join("\r\n"));
       } else if (verb === "STARTTLS") {
         say("220 go ahead");
@@ -228,6 +259,7 @@ class Mailbox {
         login = [];
         say("334 VXNlcm5hbWU6");
       } else if (verb === "MAIL") {
+        this.mails.push(line);
         from = between(line, "<", ">");
         to = [];
         say("250 ok");
@@ -587,7 +619,23 @@ describe("the SMTP client", () => {
     expect(Buffer.from(name, "base64").toString("utf8")).toBe("Équipe Données");
   });
 
-  test.each(["ops@example.com, dev@example.com", "Smith, Bob <bob@example.com>", "ops", ""])(
+  test.each([
+    "ops@example.com, dev@example.com",
+    "Smith, Bob <bob@example.com>",
+    "ops",
+    "",
+    "a,b@example.com",
+    "x;y@example.com",
+    "c@example.com\x00",
+    "a(b)@example.com",
+    'a"b@example.com',
+    "group:a@example.com",
+    "Ops <group:a@example.com>",
+    "a@example.com:",
+    "a@[IPv6:2001:db8::1]",
+    "a\\b@example.com",
+    "Ops <a@example.com\\>",
+  ])(
     "an item that is not one address is refused before any connection: %j",
     async (item) => {
       await rejects(
@@ -689,8 +737,7 @@ describe("the SMTP client", () => {
 
   test("a connection the server resets is an error that says so", async () => {
     box.answers.set("RCPT", "reset");
-    // Bun before 1.4 tells a reset as a close.
-    const said = Bun.semver.satisfies(Bun.version, ">=1.4") ? /: Error: .*ECONNRESET/ : /: Error: the server closed the connection$/;
+    const said = TELLS_FAILURES ? /: Error: .*ECONNRESET/ : /: Error: the server closed the connection$/;
     await rejects(near().send(box.url(), MESSAGE), said);
   });
 
@@ -729,14 +776,20 @@ describe("the SMTP client", () => {
     expect(box.servernames).toEqual(["relay.test"]);
   });
 
-  test("a server that opens no TLS session in time is an error", async () => {
-    const silent = createServer(() => undefined);
+  test("a server that opens no TLS session in time is an error, and the connection is closed", async () => {
+    let left: Promise<void> = Promise.resolve();
+    const silent = createServer((socket) => {
+      // Read, or the end of the connection is never seen.
+      socket.resume();
+      left = new Promise((resolve) => socket.on("close", () => { resolve(); }));
+    });
     const port = await listening(silent);
     try {
       await rejects(
         far({ timeout: 100 }).send(`smtps://relay.test:${String(port)}`, MESSAGE),
         new SmtpError(`relay.test:${String(port)}: no connection (203.0.113.5: Error: TLS: Error: no TLS session within 100 ms)`),
       );
+      await left;
     } finally {
       silent.close();
     }
@@ -783,5 +836,231 @@ describe("the SMTP client", () => {
   ])("a quoted name with escapes or without a space is one address: %j", async (item) => {
     await near().send(box.url(), { ...MESSAGE, to: [item] });
     expect(box.messages[0]?.to).toEqual(["bob@example.com"]);
+  });
+
+  test("a TLS error keeps its cause", async () => {
+    box.offers = ["STARTTLS"];
+    const error = await far().send(box.url("relay.test"), MESSAGE).catch((e: unknown) => e);
+    const cause = error instanceof SmtpError && error.cause instanceof Error ? error.cause.cause : undefined;
+    expect(cause instanceof Error ? cause.message : cause).toMatch(/certificate/);
+  });
+
+  test.each([
+    ['a"b.csv', "a%22b.csv"],
+    ["a\\b.csv", "a%5Cb.csv"],
+  ])("an attachment name with a quote or a backslash is encoded: %j", async (name, encoded) => {
+    await near().send(box.url(), { ...MESSAGE, attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(raw).toContain(`filename*=utf-8''${encoded}\r\n`);
+    expect(attachmentsOf(raw).map((attachment) => attachment.name)).toEqual([name]);
+  });
+
+  test("the characters RFC 5987 keeps out of a name are encoded too", async () => {
+    const name = "l'été (1)*.csv";
+    await near().send(box.url(), { ...MESSAGE, attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(raw).toContain("filename*=utf-8''l%27%C3%A9t%C3%A9%20%281%29%2A.csv\r\n");
+    expect(attachmentsOf(raw).map((attachment) => attachment.name)).toEqual([name]);
+  });
+
+  test.each(["text/csv\r\nBcc: all@example.com", "text/csv; charset=utf-8", "csv", "", `text/${"x".repeat(128)}`, `${"x".repeat(128)}/csv`])(
+    "an attachment type that is not type/subtype is refused before any connection: %j",
+    async (contentType) => {
+      await rejects(
+        near().send(box.url(), { ...MESSAGE, attachments: [{ name: "a.csv", contentType, content: Buffer.from("a") }] }),
+        new SmtpError(`${JSON.stringify(contentType)} is not a media type (type/subtype)`),
+      );
+      expect(box.commands).toEqual([]);
+    },
+  );
+
+  test.each([`application/vnd.${"x".repeat(123)}`, `${"x".repeat(127)}/csv`])(
+    "a media type has 127 characters on each side at most: %s",
+    async (contentType) => {
+      await near().send(box.url(), { ...MESSAGE, attachments: [{ name: "a.bin", contentType, content: Buffer.from("a") }] });
+      expect(attachmentsOf(box.messages[0]?.raw ?? "").map((attachment) => attachment.type)).toEqual([contentType]);
+    },
+  );
+
+  /** Sends a message to the mailbox: these parts over a plain one. */
+  const sending = (parts: Partial<Message> = {}): Promise<SentMessage> =>
+    near().send(box.url(), { sender: "flows@example.com", to: ["ops@example.com"], subject: "T", text: "x", ...parts });
+
+  test.each(['x"\r\nBcc: e@example.com', "a\x00.csv", "a\t.csv", "a\x1f.csv", "a\x7f.csv", "a\x9f.csv", "\ud800.csv", "a\udc00.csv"])(
+    "an attachment name with a control character or a lone surrogate is refused: %j",
+    async (name) => {
+      await rejects(
+        sending({ attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] }),
+        new SmtpError(`${JSON.stringify(name)} is not a file name: it has a control character or an unpaired surrogate`),
+      );
+      expect(box.commands).toEqual([]);
+    },
+  );
+
+  test.each(["a b.csv", "a b.csv", "\u{1f600}.csv"])("an attachment name of printable characters goes: %j", async (name) => {
+    await sending({ attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] });
+    expect(attachmentsOf(box.messages[0]?.raw ?? "").map((attachment) => attachment.name)).toEqual([name]);
+  });
+
+  test.each(["multipart/mixed", "message/rfc822", "Multipart/Mixed"])("a multipart or a message is no type of attachment: %s", async (contentType) => {
+    await rejects(
+      sending({ attachments: [{ name: "a.eml", contentType, content: Buffer.from("a") }] }),
+      new SmtpError(`${JSON.stringify(contentType)} is no type of a file: multipart/… and message/… are not`),
+    );
+    expect(box.commands).toEqual([]);
+  });
+
+  test.each(["multipartx/mixed", "messages/a", "application/message", "xmessage/a"])("a type near multipart or message goes: %s", async (contentType) => {
+    await sending({ attachments: [{ name: "a.bin", contentType, content: Buffer.from("a") }] });
+    expect(attachmentsOf(box.messages[0]?.raw ?? "").map((attachment) => attachment.type)).toEqual([contentType]);
+  });
+
+  test.each(["Acme: Billing", "Acme (x", "J. Smith", "a[b]"])("an ASCII display name with a special character is quoted: %s", async (name) => {
+    await sending({ sender: `${name} <billing@example.com>` });
+    expect(leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("from")).toBe(`"${name}" <billing@example.com>`);
+  });
+
+  test("a display name with accents and a special character arrives readable", async () => {
+    await sending({ sender: "Équipe: Données <data@example.com>" });
+    const from = leaves(box.messages[0]?.raw ?? "")[0]?.headers.get("from") ?? "";
+    const words = from.slice(0, from.lastIndexOf(" <")).split(" ").map((word) => Buffer.from(between(word, "=?utf-8?B?", "?="), "base64").toString("utf8"));
+    expect([words.join(""), from.slice(from.lastIndexOf(" <") + 1)]).toEqual(["Équipe: Données", "<data@example.com>"]);
+  });
+
+  test("the message id is in the domain of the sender and names no machine", async () => {
+    const sent = await sending({ sender: "Robot <robot@example.org>" });
+    expect(sent.messageId).toMatch(/^<[0-9a-f-]{36}@example\.org>$/);
+  });
+
+  test("the client says localhost after EHLO and never the name of its machine", async () => {
+    await sending();
+    expect(box.hellos).toEqual(["localhost"]);
+  });
+
+  test("a recipient named twice gets the message once", async () => {
+    await sending({ to: ["ops@example.com"], cc: ["Ops <ops@example.com>"], bcc: ["ops@example.com"] });
+    expect(box.commands.filter((command) => command === "RCPT").length).toBe(1);
+    expect(box.messages[0]?.to).toEqual(["ops@example.com"]);
+  });
+
+  test("a refused recipient named twice is every recipient", async () => {
+    box.refused.add("gone@example.com");
+    await rejects(
+      sending({ to: ["gone@example.com"], cc: ["gone@example.com"] }),
+      new SmtpError("the server refused every recipient: gone@example.com (550 no such user)"),
+    );
+    expect(box.commands).not.toContain("DATA");
+  });
+
+  test("a header line has 998 characters at most", async () => {
+    // A name of one word goes alone on its line, after a space.
+    await sending({ sender: `${"N".repeat(997)} <flows@example.com>` });
+    await rejects(
+      sending({ sender: `${"N".repeat(998)} <flows@example.com>` }),
+      new SmtpError("the message has a header line over 998 characters"),
+    );
+    expect(box.messages.length).toBe(1);
+    expect(box.commands.filter((command) => command === "EHLO").length).toBe(1);
+  });
+
+  const words = Array.from({ length: 300 }, () => "mot").join(" ");
+  const names = Array.from({ length: 300 }, () => "Nom").join(" ");
+  const longFile = `${"f".repeat(1200)}.csv`;
+  const longAccentedFile = `${"é".repeat(600)}.csv`;
+  test.each([
+    ["subject of words", { subject: words }, "subject", words],
+    ["subject of one word", { subject: "x".repeat(1200) }, "subject", "x".repeat(1200)],
+    ["name of words", { sender: `${names} <flows@example.com>` }, "from", `${names} <flows@example.com>`],
+    ["file name", { attachments: [{ name: longFile, contentType: "text/csv", content: Buffer.from("a") }] }, "file", longFile],
+    [
+      "accented file name",
+      { attachments: [{ name: longAccentedFile, contentType: "text/csv", content: Buffer.from("a") }] },
+      "file",
+      longAccentedFile,
+    ],
+  ] as const)("a long header is folded and arrives whole: %s", async (_case, parts: Partial<Message>, where, value) => {
+    await sending(parts);
+    const raw = box.messages[0]?.raw ?? "";
+    expect(raw.split("\r\n").filter((line) => line.length > 78)).toEqual([]);
+    const got = where === "file" ? attachmentsOf(raw)[0]?.name : decodedHeader(leaves(raw)[0]?.headers.get(where) ?? "");
+    expect(got).toBe(value);
+  });
+
+  test("a long address goes whole on a line of its own", async () => {
+    const address = `${"a".repeat(90)}@example.com`;
+    await sending({ to: [address] });
+    expect(box.messages[0]?.to).toEqual([address]);
+    expect(box.messages[0]?.raw).toContain(`\r\nTo:\r\n ${address}\r\n`);
+  });
+
+  test.each(["sender", "to", "cc", "bcc", "replyTo"])("an address with accents needs a server that offers SMTPUTF8: %s", async (field) => {
+    const one = field === "sender" || field === "replyTo";
+    await rejects(
+      sending({ [field]: one ? "andré@example.com" : ["andré@example.com"] }),
+      new SmtpError(`127.0.0.1:${String(box.port)}: an address has non-ASCII characters, and the server does not offer SMTPUTF8`),
+    );
+    expect(box.mails).toEqual([]);
+  });
+
+  test("an address with accents goes to a server that offers SMTPUTF8", async () => {
+    box.offers = ["SMTPUTF8", "8BITMIME"];
+    await sending({ to: ["andré@example.com"] });
+    expect(box.mails[0]).toContain(" SMTPUTF8");
+    expect(box.messages[0]?.to).toEqual(["andré@example.com"]);
+  });
+
+  /** The lines of the Subject header of a message as sent. */
+  const subjectLines = (raw: string): string[] => {
+    const lines = (raw.split("\r\n\r\n")[0] ?? "").split("\r\n");
+    const start = lines.findIndex((line) => line.startsWith("Subject:"));
+    const after = lines.slice(start + 1);
+    const end = after.findIndex((line) => !line.startsWith(" "));
+    return [lines[start] ?? "", ...(end === -1 ? after : after.slice(0, end))];
+  };
+
+  test("a header line of 78 characters stays whole and one more is folded", async () => {
+    const words = `${Array.from({ length: 17 }, () => "mot").join(" ")}ab`;
+    await sending({ subject: words });
+    await sending({ subject: `${words}c` });
+    expect(subjectLines(box.messages[0]?.raw ?? "").map((line) => line.length)).toEqual([78]);
+    const folded = subjectLines(box.messages[1]?.raw ?? "");
+    expect([folded.length, folded.every((line) => line.length <= 78)]).toEqual([2, true]);
+  });
+
+  test("a word of 77 characters goes as written and one of 78 is encoded", async () => {
+    await sending({ subject: `a ${"x".repeat(77)}` });
+    await sending({ subject: `a ${"x".repeat(78)}` });
+    expect(subjectLines(box.messages[0]?.raw ?? "")).toContain(` ${"x".repeat(77)}`);
+    const raw = box.messages[1]?.raw ?? "";
+    expect(raw).not.toContain("x".repeat(78));
+    expect(decodedHeader(leaves(raw)[0]?.headers.get("subject") ?? "")).toBe(`a ${"x".repeat(78)}`);
+  });
+
+  test("an ASCII message asks for no SMTPUTF8", async () => {
+    await sending();
+    expect(box.mails.map((mail) => mail.toUpperCase())).toEqual(["MAIL FROM:<FLOWS@EXAMPLE.COM>"]);
+  });
+
+  test.each([
+    ["a".repeat(56), ` filename="${"a".repeat(56)}"`],
+    ["a".repeat(57), `\r\n filename*0*=utf-8''${"a".repeat(56)};\r\n filename*1*=a`],
+    ["a".repeat(112), `\r\n filename*0*=utf-8''${"a".repeat(56)};\r\n filename*1*=${"a".repeat(56)}`],
+    [`${"é".repeat(9)}ab`, ` filename*=utf-8''${"%C3%A9".repeat(9)}ab`],
+    [`${"é".repeat(9)}abc`, `\r\n filename*0*=utf-8''${"%C3%A9".repeat(9)}ab;\r\n filename*1*=c`],
+    [`${"a".repeat(53)}é`, `\r\n filename*0*=utf-8''${"a".repeat(53)}%C3;\r\n filename*1*=%A9`],
+    [`${"a".repeat(54)}é`, `\r\n filename*0*=utf-8''${"a".repeat(54)};\r\n filename*1*=%C3%A9`],
+  ])("a file name goes in pieces of 56 characters at most, never inside a %%XX: %s", async (name, written) => {
+    await sending({ attachments: [{ name, contentType: "text/csv", content: Buffer.from("a") }] });
+    const raw = box.messages[0]?.raw ?? "";
+    expect(raw).toContain(`Content-Disposition: attachment;${written}\r\n`);
+    expect(attachmentsOf(raw).map((attachment) => attachment.name)).toEqual([name]);
+  });
+
+  test("a long accented file name goes in pieces of whole characters", async () => {
+    await sending({ attachments: [{ name: `${"é".repeat(600)}.csv`, contentType: "text/csv", content: Buffer.from("a") }] });
+    const raw = box.messages[0]?.raw ?? "";
+    // 3,600 encoded characters: 66 pieces of 9 é, then 6 é and ".csv".
+    expect(raw).toContain(`;\r\n filename*66*=${"%C3%A9".repeat(6)}.csv\r\n`);
+    expect(raw).not.toContain("filename*67*");
   });
 });
