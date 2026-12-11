@@ -13,10 +13,10 @@ from __future__ import annotations
 import smtplib
 import socket
 import ssl
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from email.message import EmailMessage
-from email.utils import formatdate, make_msgid
+from email.utils import formatdate, getaddresses, make_msgid
 from urllib.parse import SplitResult, unquote, urlsplit
 
 from ._errors import EgressError, SmtpError
@@ -67,6 +67,26 @@ class _Pinned(smtplib.SMTP):
 
 
 @dataclass(frozen=True)
+class Attachment:
+    """A file joined to a message: its name, its media type (`text/csv`) and
+    its bytes."""
+
+    name: str
+    content_type: str
+    content: bytes
+
+
+@dataclass(frozen=True)
+class SentMessage:
+    """A message the server took: the recipients it refused, each with its
+    answer (`550 no such user`). The others got the message."""
+
+    #: Its `Message-ID` header, `<…@…>`.
+    message_id: str
+    refused: Mapping[str, str]
+
+
+@dataclass(frozen=True)
 class SmtpClient:
     """Sends messages within the worker's egress rule and the hosts the step
     may reach. Each exchange with the server has a timeout."""
@@ -79,6 +99,8 @@ class SmtpClient:
     timeout: float = 30.0
     #: CA certificates to trust instead of the system's (a server with its own CA).
     ca_file: str | None = None
+    #: The most bytes of a message as sent: 25 MB, what Gmail takes.
+    max_size: int = 25_000_000
     resolve: Resolve = field(default=system_resolve, repr=False)
     connect: Connect = field(default=system_connect, repr=False)
 
@@ -89,14 +111,36 @@ class SmtpClient:
         sender: str,
         to: Sequence[str],
         subject: str,
-        text: str,
+        text: str | None = None,
         html: str | None = None,
-    ) -> None:
+        cc: Sequence[str] = (),
+        bcc: Sequence[str] = (),
+        reply_to: str | None = None,
+        attachments: Sequence[Attachment] = (),
+    ) -> SentMessage:
         """Sends one message through the server at `url`
         (`smtp://user:password@host:587`, `smtps://…:465`; a secret of the
         step). `text` is its body; `html`, an alternative to it."""
         server = _server(url)
-        message = _message(sender, to, subject, text, html)
+        message = _message(
+            sender=sender,
+            to=to,
+            cc=cc,
+            reply_to=reply_to,
+            subject=subject,
+            text=text,
+            html=html,
+            attachments=attachments,
+        )
+        envelope_from = _bare(sender)
+        envelope_to = [_bare(address) for address in [*to, *cc, *bcc]]
+        if reply_to is not None:
+            _bare(reply_to)
+        size = len(message.as_bytes(policy=message.policy.clone(linesep="\r\n")))
+        if size > self.max_size:
+            raise SmtpError(
+                f"the message is {size} bytes, over the {self.max_size} bytes a message may have"
+            )
         addresses = self._checked(server)
         clear = server.scheme == "smtp" and self._clear(server, addresses)
         sock = self._open(addresses, server)
@@ -114,11 +158,22 @@ class SmtpClient:
                 session.starttls(context=ssl.create_default_context(cafile=self.ca_file))
             if server.user is not None:
                 session.login(server.user, server.password or "")
-            session.send_message(message, from_addr=sender, to_addrs=list(to))
+            refused = session.send_message(
+                message,
+                from_addr=envelope_from,
+                to_addrs=envelope_to,
+            )
         except (OSError, smtplib.SMTPException) as e:
             raise SmtpError(f"{server.host}:{server.port}: {e}") from e
         finally:
             session.close()
+        return SentMessage(
+            message_id=str(message["Message-ID"]),
+            refused={
+                address: f"{code} {answer.decode(errors='replace')}"
+                for address, (code, answer) in refused.items()
+            },
+        )
 
     def _checked(self, server: _Server) -> Sequence[IpAddress]:
         if self.allowed is not None:
@@ -161,8 +216,16 @@ class SmtpClient:
         raise SmtpError(f"{server.host}:{server.port}: no connection ({'; '.join(failures)})")
 
 
-def _message(
-    sender: str, to: Sequence[str], subject: str, text: str, html: str | None
+def _message(  # noqa: PLR0913 # the parts of a message, each named
+    *,
+    sender: str,
+    to: Sequence[str],
+    cc: Sequence[str],
+    reply_to: str | None,
+    subject: str,
+    text: str | None,
+    html: str | None,
+    attachments: Sequence[Attachment],
 ) -> EmailMessage:
     if not to:
         raise SmtpError("a message has one recipient at least")
@@ -170,12 +233,38 @@ def _message(
     try:
         message["From"] = sender
         message["To"] = ", ".join(to)
+        if cc:
+            message["Cc"] = ", ".join(cc)
+        if reply_to is not None:
+            message["Reply-To"] = reply_to
         message["Subject"] = subject
     except ValueError as e:
         raise SmtpError(f"the message has a header that is not one line: {e}") from e
     message["Date"] = formatdate()
     message["Message-ID"] = make_msgid()
-    message.set_content(text)
-    if html is not None:
-        message.add_alternative(html, subtype="html")
+    if text is None:
+        if html is None:
+            raise SmtpError("a message has a text or an HTML body")
+        message.set_content(html, subtype="html")
+    else:
+        message.set_content(text)
+        if html is not None:
+            message.add_alternative(html, subtype="html")
+    for attachment in attachments:
+        maintype, _, subtype = attachment.content_type.partition("/")
+        message.add_attachment(
+            attachment.content, maintype=maintype, subtype=subtype, filename=attachment.name
+        )
     return message
+
+
+def _bare(item: str) -> str:
+    """The address of `Name <a@b>`, for the envelope: a name with accents
+    there would need SMTPUTF8, which few servers offer. `item` holds one
+    address: `a@b, c@d` or `Smith, Bob <b@c>` would send to a part of it."""
+    found = getaddresses([item])
+    match found:
+        case [(_, address)] if "@" in address:
+            return address
+        case _:
+            raise SmtpError(f"{item!r} is not one address (a@example.com or Name <a@example.com>)")

@@ -45,7 +45,7 @@ from ._mapping_tree import (
 from ._network import AllowedHosts
 from ._resolution import DocumentElement, DocumentFile, Rejection, Resolution, ResolutionError
 from ._schema import Problem, RecordSchema
-from ._smtp import SmtpClient
+from ._smtp import Attachment, SentMessage, SmtpClient
 from ._state import MAX_STATE_BYTES, State
 from ._streams import StreamReader, Streams, StreamWriter
 from ._version import REQUIRES_CRONPLANE
@@ -57,6 +57,7 @@ __all__ = [
     "Action",
     "ActionError",
     "AllowedHosts",
+    "Attachment",
     "DocumentElement",
     "DocumentFile",
     "DocumentMapping",
@@ -91,6 +92,7 @@ __all__ = [
     "Scalar",
     "SchemaError",
     "SecretError",
+    "SentMessage",
     "SmtpClient",
     "SmtpError",
     "State",

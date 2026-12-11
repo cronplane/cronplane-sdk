@@ -17,7 +17,14 @@ from email.message import EmailMessage
 
 import pytest
 
-from cronplane_actions import AllowedHosts, Egress, EgressError, SmtpClient, SmtpError
+from cronplane_actions import (
+    AllowedHosts,
+    Attachment,
+    Egress,
+    EgressError,
+    SmtpClient,
+    SmtpError,
+)
 from cronplane_actions._network import IpAddress
 
 
@@ -34,6 +41,8 @@ class Mailbox:
     messages: list[tuple[str, list[str], EmailMessage]] = field(
         default_factory=list[tuple[str, list[str], EmailMessage]]
     )
+    #: Each message as the server received it, line ends included.
+    raw: list[bytes] = field(default_factory=list[bytes])
 
     def url(self, host: str = "127.0.0.1", credentials: str = "") -> str:
         return f"smtp://{credentials}{host}:{self.port}"
@@ -78,12 +87,14 @@ def mailbox() -> Iterator[Mailbox]:
                         self.say("250 ok")
                 elif verb == "DATA":
                     self.say("354 go")
-                    raw = b""
+                    lines: list[bytes] = []
                     while (part := self.rfile.readline()) != b".\r\n":
-                        raw += part
+                        lines.append(part)
+                    raw = b"".join(lines)
                     parsed = email.message_from_bytes(raw, policy=email.policy.default)
                     assert isinstance(parsed, EmailMessage)
                     box.messages.append((sender, recipients, parsed))
+                    box.raw.append(raw)
                     self.say("250 kept")
                 elif verb == "QUIT":
                     self.say("221 bye")
@@ -247,3 +258,299 @@ def test_the_default_ports_are_those_of_submission(mailbox: Mailbox) -> None:
     with pytest.raises(SmtpError, match=re.escape("TLS")):
         send(SmtpClient(Egress.ANY, timeout=5, connect=connect), "smtps://127.0.0.1")
     assert ports == [587, 465]
+
+
+def test_the_copies_are_in_the_cc_header_and_get_the_message(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        cc=["boss@example.com", "audit@example.com"],
+        subject="Taux mis à jour",
+        text="Le taux a changé.",
+    )
+    _, recipients, message = mailbox.messages[0]
+    assert recipients == ["ops@example.com", "boss@example.com", "audit@example.com"]
+    assert message["Cc"] == "boss@example.com, audit@example.com"
+
+
+def test_a_message_without_copies_has_no_cc_header(mailbox: Mailbox) -> None:
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url())
+    assert "Cc" not in mailbox.messages[0][2]
+
+
+def test_the_blind_copies_get_the_message_and_are_in_no_header(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        bcc=["archive@example.com"],
+        subject="Taux mis à jour",
+        text="Le taux a changé.",
+    )
+    _, recipients, message = mailbox.messages[0]
+    assert recipients == ["ops@example.com", "archive@example.com"]
+    assert "archive@example.com" not in message.as_string()
+
+
+def test_a_reply_address_gives_the_reply_to_header(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        reply_to="support@example.com",
+        subject="Taux mis à jour",
+        text="Le taux a changé.",
+    )
+    assert mailbox.messages[0][2]["Reply-To"] == "support@example.com"
+
+
+def test_a_message_without_a_reply_address_has_no_reply_to_header(mailbox: Mailbox) -> None:
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url())
+    assert "Reply-To" not in mailbox.messages[0][2]
+
+
+@pytest.mark.parametrize(
+    ("cc", "reply_to"),
+    [
+        (["boss@example.com\nBcc: all@example.com"], None),
+        ([], "support@example.com\nBcc: all@example.com"),
+    ],
+)
+def test_a_copy_or_a_reply_address_on_two_lines_is_refused_before_any_connection(
+    mailbox: Mailbox, cc: list[str], reply_to: str | None
+) -> None:
+    with pytest.raises(SmtpError, match=re.escape("a header that is not one line")):
+        SmtpClient(Egress.ANY, timeout=5).send(
+            mailbox.url(),
+            sender="flows@example.com",
+            to=["ops@example.com"],
+            cc=cc,
+            reply_to=reply_to,
+            subject="Taux",
+            text="x",
+        )
+    assert mailbox.commands == []
+
+
+def test_an_attachment_goes_with_its_name_and_type_beside_the_text_and_html(
+    mailbox: Mailbox,
+) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="Taux mis à jour",
+        text="Le taux a changé.",
+        html="<p>Le taux a changé.</p>",
+        attachments=[Attachment("rates.csv", "text/csv", b"day,rate\n2026-12-10,0.92\n")],
+    )
+    message = mailbox.messages[0][2]
+    text, html = message.get_body(("plain",)), message.get_body(("html",))
+    assert text is not None
+    assert html is not None
+    assert text.get_content().strip() == "Le taux a changé."
+    assert html.get_content().strip() == "<p>Le taux a changé.</p>"
+    [attached] = list(message.iter_attachments())
+    assert attached.get_filename() == "rates.csv"
+    assert attached.get_content_type() == "text/csv"
+    assert attached.get_payload(decode=True) == b"day,rate\n2026-12-10,0.92\n"
+
+
+def test_two_attachments_go_in_the_order_given(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="Taux",
+        text="x",
+        attachments=[
+            Attachment("rates.csv", "text/csv", b"a"),
+            Attachment("report.pdf", "application/pdf", b"%PDF-1.7"),
+        ],
+    )
+    attached = list(mailbox.messages[0][2].iter_attachments())
+    assert [(a.get_filename(), a.get_content_type()) for a in attached] == [
+        ("rates.csv", "text/csv"),
+        ("report.pdf", "application/pdf"),
+    ]
+
+
+def test_an_attachment_name_with_accents_arrives_readable(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="Taux",
+        text="x",
+        attachments=[Attachment("relevé de décembre.csv", "text/csv", b"a")],
+    )
+    [attached] = list(mailbox.messages[0][2].iter_attachments())
+    assert attached.get_filename() == "relevé de décembre.csv"
+
+
+@pytest.fixture
+def fixed_stamps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same Date and Message-ID for every message: the same size each time."""
+    monkeypatch.setattr(
+        "cronplane_actions._smtp.formatdate", lambda: "Thu, 10 Dec 2026 09:00:00 -0000"
+    )
+    monkeypatch.setattr("cronplane_actions._smtp.make_msgid", lambda: "<1@flows.example.com>")
+
+
+def send_rates(client: SmtpClient, mailbox: Mailbox) -> None:
+    client.send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="Taux",
+        text="x",
+        attachments=[Attachment("rates.csv", "text/csv", b"day,rate\n" * 1000)],
+    )
+
+
+@pytest.mark.usefixtures("fixed_stamps")
+def test_a_message_at_the_size_limit_goes_and_one_byte_more_is_refused(mailbox: Mailbox) -> None:
+    send_rates(SmtpClient(Egress.ANY, timeout=5), mailbox)
+    size = len(mailbox.raw[0])
+    send_rates(SmtpClient(Egress.ANY, timeout=5, max_size=size), mailbox)
+    assert len(mailbox.messages) == 2
+    commands = len(mailbox.commands)
+    with pytest.raises(
+        SmtpError, match=re.escape(f"the message is {size} bytes, over the {size - 1} bytes")
+    ):
+        send_rates(SmtpClient(Egress.ANY, timeout=5, max_size=size - 1), mailbox)
+    assert len(mailbox.commands) == commands, "no connection"
+
+
+def test_a_message_has_25_mb_at_most_by_default(mailbox: Mailbox) -> None:
+    # base64 writes 57 bytes in a line of 78 (76 + CRLF): 18.2 MB of file is
+    # 24.9 MB sent, 18.4 MB is 25.2 MB.
+    def send_file(size: int) -> None:
+        SmtpClient(Egress.ANY, timeout=30).send(
+            mailbox.url(),
+            sender="flows@example.com",
+            to=["ops@example.com"],
+            subject="Export",
+            text="x",
+            attachments=[Attachment("export.bin", "application/octet-stream", bytes(size))],
+        )
+
+    send_file(18_200_000)
+    assert len(mailbox.messages) == 1
+    with pytest.raises(SmtpError, match=re.escape("over the 25000000 bytes")):
+        send_file(18_400_000)
+
+
+def test_recipients_the_server_refuses_beside_accepted_ones_are_given_back(
+    mailbox: Mailbox,
+) -> None:
+    mailbox.refused = {"gone@example.com"}
+    sent = SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com", "gone@example.com"],
+        subject="Taux",
+        text="x",
+    )
+    assert sent.refused == {"gone@example.com": "550 no such user"}
+    assert mailbox.messages[0][1] == ["ops@example.com"]
+
+
+def test_the_sending_gives_back_the_message_id(mailbox: Mailbox) -> None:
+    sent = SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(), sender="flows@example.com", to=["ops@example.com"], subject="T", text="x"
+    )
+    assert sent.message_id == mailbox.messages[0][2]["Message-ID"]
+    assert sent.message_id.startswith("<")
+
+
+def test_an_address_with_a_display_name_keeps_it_in_the_header_and_not_in_the_envelope(
+    mailbox: Mailbox,
+) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="Robot <robot@example.com>",
+        to=["Ops <ops@example.com>"],
+        cc=["Boss <boss@example.com>"],
+        reply_to="Support <support@example.com>",
+        subject="Taux",
+        text="x",
+    )
+    sender, recipients, message = mailbox.messages[0]
+    assert (sender, recipients) == ("robot@example.com", ["ops@example.com", "boss@example.com"])
+    assert (message["From"], message["To"], message["Cc"], message["Reply-To"]) == (
+        "Robot <robot@example.com>",
+        "Ops <ops@example.com>",
+        "Boss <boss@example.com>",
+        "Support <support@example.com>",
+    )
+
+
+def test_a_display_name_with_accents_arrives_readable(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="Équipe Données <data@example.com>",
+        to=["ops@example.com"],
+        subject="Taux",
+        text="x",
+    )
+    assert mailbox.messages[0][2]["From"] == "Équipe Données <data@example.com>"
+    assert b"=?utf-8?" in mailbox.raw[0], "the name is encoded on the wire"
+
+
+@pytest.mark.parametrize(
+    "item", ["ops@example.com, dev@example.com", "Smith, Bob <bob@example.com>", "ops", ""]
+)
+def test_an_item_that_is_not_one_address_is_refused_before_any_connection(
+    mailbox: Mailbox, item: str
+) -> None:
+    with pytest.raises(SmtpError, match=re.escape(f"{item!r} is not one address")):
+        SmtpClient(Egress.ANY, timeout=5).send(
+            mailbox.url(), sender="flows@example.com", to=[item], subject="T", text="x"
+        )
+    assert mailbox.commands == []
+
+
+def test_a_quoted_name_with_a_comma_is_one_address(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=['"Smith, Bob" <bob@example.com>'],
+        subject="T",
+        text="x",
+    )
+    assert mailbox.messages[0][1] == ["bob@example.com"]
+
+
+@pytest.mark.parametrize("part", ["sender", "to", "cc", "bcc", "reply_to"])
+def test_every_address_of_a_message_is_one_address(mailbox: Mailbox, part: str) -> None:
+    two = "ops@example.com, dev@example.com"
+    parts: dict[str, str | list[str]] = {"sender": "flows@example.com", "to": ["a@example.com"]}
+    parts[part] = two if part in {"sender", "reply_to"} else [two]
+    with pytest.raises(SmtpError, match=re.escape(f"{two!r} is not one address")):
+        SmtpClient(Egress.ANY, timeout=5).send(mailbox.url(), subject="T", text="x", **parts)  # pyright: ignore[reportArgumentType] # each part has the type of its parameter
+    assert mailbox.commands == []
+
+
+def test_a_message_with_html_and_no_text_goes_as_html_alone(mailbox: Mailbox) -> None:
+    SmtpClient(Egress.ANY, timeout=5).send(
+        mailbox.url(),
+        sender="flows@example.com",
+        to=["ops@example.com"],
+        subject="Taux",
+        html="<p>Le taux a changé.</p>",
+    )
+    message = mailbox.messages[0][2]
+    assert message.get_content_type() == "text/html"
+    assert message.get_content().strip() == "<p>Le taux a changé.</p>"
+
+
+def test_a_message_without_text_nor_html_is_refused_before_any_connection(
+    mailbox: Mailbox,
+) -> None:
+    with pytest.raises(SmtpError, match=re.escape("a message has a text or an HTML body")):
+        SmtpClient(Egress.ANY, timeout=5).send(
+            mailbox.url(), sender="flows@example.com", to=["ops@example.com"], subject="T"
+        )
+    assert mailbox.commands == []
