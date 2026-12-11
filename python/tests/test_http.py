@@ -677,3 +677,14 @@ def _client(ca_file: str) -> HttpClient:
 def test_https_reaches_a_server_whose_certificate_names_the_address(tmp_path: Path) -> None:
     with tls_server(tmp_path, "IP:127.0.0.1") as (port, ca_file):
         assert _client(ca_file).get(f"https://127.0.0.1:{port}/").status == 200
+
+
+@pytest.mark.parametrize(
+    ("san", "host"), [("DNS:other.test", "api.test"), ("IP:127.0.0.2", "127.0.0.1")]
+)
+def test_https_refuses_a_certificate_for_another_name_or_address(
+    tmp_path: Path, san: str, host: str
+) -> None:
+    with tls_server(tmp_path, san) as (port, ca_file), pytest.raises(HttpError) as failed:
+        _client(ca_file).get(f"https://{host}:{port}/")
+    assert not isinstance(failed.value, HttpConnectionError)

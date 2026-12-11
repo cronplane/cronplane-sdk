@@ -668,9 +668,21 @@ describe("https", () => {
     expect(name === undefined || name === false || name === null).toBe(true);
   });
 
+  test("refuses a certificate for another name", async () => {
+    const error = await refusal("DNS:other.test", (port) => `https://api.test:${String(port)}/`);
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).not.toBeInstanceOf(HttpConnectionError);
+  });
+
   test("keeps the slashes of the error it comes from when the URL has no path", async () => {
     const error = await refusal("DNS:other.test", (port) => `https://api.test:${String(port)}/`);
     const cause = error instanceof Error ? error.cause : undefined;
     expect(cause instanceof Error ? cause.message : "").toContain("/");
+  });
+
+  test("refuses a certificate for another address", async () => {
+    const error = await refusal("IP:127.0.0.2", (port) => `https://127.0.0.1:${String(port)}/`);
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).not.toBeInstanceOf(HttpConnectionError);
   });
 });
