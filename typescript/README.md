@@ -1,6 +1,6 @@
 # @cronplane/actions
 
-Write [Cronplane](https://github.com/cronplane/cronplane-ce) actions in TypeScript, for Bun. The package has no dependency at run time, and ships its TypeScript sources: Bun runs them as they are. It supports Bun 1.2, 1.3 and 1.4: the CI tests each. `engines` in `package.json` gives the oldest only, because Bun does not read it; a newer minor is supported when the CI tests it, and Cronplane carries its image only then.
+Write [Cronplane](https://github.com/cronplane/cronplane-ce) actions in TypeScript, for Bun. The package has no dependency at run time, and ships its TypeScript sources: Bun runs them as they are. It supports Bun 1.2, 1.3 and 1.4: the CI tests each. Bun 1.2 and 1.3 have limits in the HTTP client: see "HTTP and SSRF". `engines` in `package.json` gives the oldest only, because Bun does not read it; a newer minor is supported when the CI tests it, and Cronplane carries its image only then.
 
 ```ts
 import { Action } from "@cronplane/actions";
@@ -92,10 +92,11 @@ On a worker started with `--egress public` (a machine that runs the steps of sev
 
 - The name is resolved once. Every address is checked, and the connection goes to an address checked (the request's `lookup`), so a second resolution cannot change it (DNS rebinding).
 - Each redirect is checked the same way. A redirect never goes from https to http, and credentials (`Authorization`, `Cookie`) go to the same origin only.
-- TLS is verified against the name in the URL. `caFile` trusts the CA of a server instead of the system's. There is no option to skip verification.
+- TLS is verified against the name in the URL, except under Bun 1.2 (see below). `caFile` trusts the CA of a server instead of the system's. There is no option to skip verification.
 - Each request has a timeout (30 s), a response limit (10 MiB) and at most 5 redirects. No proxy is used. Credentials in the URL are refused: pass them in a header.
 - A failure is an `HttpError` that shows the origin of the URL only (`https://api.example.com`), never its path nor its query: they can carry a secret, such as the token of a webhook.
 - A connection that fails or breaks is an `HttpConnectionError`, a kind of `HttpError`: refused, lost, cut in the middle of the response, no answer in time (TLS handshake included), or a name that does not resolve. It is the only failure an action can try again. A refused certificate or TLS protocol, a refused address, a redirect or a response over the limit is never one. A server that closes the connection cleanly during the TLS handshake gives an `HttpError` too: the client cannot tell it from a server that refuses the handshake.
+- Under Bun 1.2 and 1.3, Bun gives some failures the code of another, so the client classes them another way: a server that answers in clear text to a TLS connection, or a status line that Bun cannot read, gives an `HttpConnectionError`, and a connection cut during the TLS handshake gives an `HttpError`. Under Bun 1.2, a request by name to an https server fails: Bun checks the certificate against the address. Use Bun 1.4 when an action must try again only what can pass.
 
 The guard is a defence in depth with a clear message. The network rules of the worker are what forbids those addresses.
 

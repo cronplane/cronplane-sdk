@@ -21,6 +21,11 @@ import {
 import { followRedirect, isConnectionFailure, lookupOf } from "../src/http.ts";
 import { rejects, resolver, Server, toLocal } from "./helpers.ts";
 
+/** Bun 1.2 and 1.3 give a few failures the code of another: the README says which. */
+const OLDER_BUN = Bun.semver.order(Bun.version, "1.4.0") < 0;
+/** Bun 1.2 checks the certificate of a server reached by name against its address. */
+const BUN_1_2 = Bun.semver.satisfies(Bun.version, "1.2.x");
+
 /** A path and a query that carry a secret, as the URL of a webhook does. */
 const SECRET_PATH = "/hooks/s3cr3t?sig=s3cr3t";
 
@@ -492,7 +497,7 @@ describe("errors", () => {
     "closed without answer",
     "no answer in time",
     "TLS without answer",
-    "TLS cut",
+    ...(OLDER_BUN ? ["TLS"] : ["TLS cut"]),
   ]);
 
   test.each(Object.keys(failures))("only a failure of the connection is a connection error: %s", async (name) => {
@@ -548,17 +553,17 @@ describe("connection errors, the only HTTP failures an action can try again", ()
     tcp.close();
   });
 
-  test("an unreadable status line is no connection error", async () => {
+  test("an unreadable status line is no connection error, except under Bun 1.2 and 1.3", async () => {
     const [tcp, port] = await tcpServer((socket) => {
       socket.end("HELLO\r\n\r\n");
     });
     const error = await caught(new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`));
     tcp.close();
     expect(error).toBeInstanceOf(HttpError);
-    expect(error).not.toBeInstanceOf(HttpConnectionError);
+    expect(error instanceof HttpConnectionError).toBe(OLDER_BUN);
   });
 
-  test("a TLS failure is no connection error", async () => {
+  test("a TLS failure is no connection error, except under Bun 1.2 and 1.3", async () => {
     const [tcp, port] = await tcpServer((socket) => {
       socket.end("HTTP/1.1 200 OK\r\ncontent-length: 5\r\n\r\nplain");
     });
@@ -566,7 +571,7 @@ describe("connection errors, the only HTTP failures an action can try again", ()
     const error = await caught(client.get(`https://api.test:${String(port)}/`));
     tcp.close();
     expect(error).toBeInstanceOf(HttpError);
-    expect(error).not.toBeInstanceOf(HttpConnectionError);
+    expect(error instanceof HttpConnectionError).toBe(OLDER_BUN);
   });
 
   test("no answer in time is a connection error", async () => {
@@ -605,6 +610,23 @@ describe("connection errors, the only HTTP failures an action can try again", ()
 });
 
 describe("https", () => {
+  /** The names of the server the requests said in their TLS hello, to a server whose certificate is for `san`. */
+  async function serverNames(san: string, url: (port: number) => string): Promise<unknown[]> {
+    const names: unknown[] = [];
+    const tls = await tlsServer(san, (socket) => {
+      names.push(socket.servername);
+      socket.once("data", () => {
+        socket.end("HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok");
+      });
+    });
+    try {
+      expect((await client(tls.caFile).get(url(tls.port))).status).toBe(200);
+      return names;
+    } finally {
+      tls.close();
+    }
+  }
+
   /** The failure of a request to a server whose certificate is for `san`. */
   async function refusal(san: string, url: (port: number) => string): Promise<unknown> {
     const tls = await tlsServer(san, () => undefined);
@@ -617,6 +639,16 @@ describe("https", () => {
 
   const client = (caFile: string): HttpClient =>
     new HttpClient(Egress.Any, { caFile, resolve: resolver({ "api.test": ["127.0.0.1"], "127.0.0.1": ["127.0.0.1"] }) });
+
+  test.if(BUN_1_2)("fails to reach a server by name under Bun 1.2", async () => {
+    const error = await refusal("DNS:api.test", (port) => `https://api.test:${String(port)}/`);
+    expect(error).toBeInstanceOf(HttpError);
+    expect(error).not.toBeInstanceOf(HttpConnectionError);
+  });
+
+  test.skipIf(BUN_1_2)("says the name of the server it reaches", async () => {
+    expect(await serverNames("DNS:api.test", (port) => `https://api.test:${String(port)}/`)).toEqual(["api.test"]);
+  });
 
   test("keeps the slashes of the error it comes from when the URL has no path", async () => {
     const error = await refusal("DNS:other.test", (port) => `https://api.test:${String(port)}/`);
