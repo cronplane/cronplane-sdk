@@ -165,6 +165,9 @@ class HttpClient:
         body: bytes | None = None,
     ) -> Response:
         current = Request(method.upper(), url, dict(headers or {}), body)
+        # Same rule as the TypeScript library: the URL alone names the server and its certificate.
+        if any(name.lower() == "host" for name in current.headers):
+            raise HttpError(f"{origin(_target(url))}: the Host header comes from the URL")
         for _ in range(self.max_redirects + 1):
             response = self._send(current)
             location = response.headers.get("location")

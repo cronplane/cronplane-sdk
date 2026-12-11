@@ -222,6 +222,19 @@ describe("failures", () => {
     expect(resolved).toEqual([]);
   });
 
+  test.each(["Host", "host", "HOST"])("a %s header is refused before resolving, as the URL sets it", async (name) => {
+    const resolved: string[] = [];
+    const client = new HttpClient(Egress.Any, {
+      resolve: (host) => {
+        resolved.push(host);
+        return Promise.resolve([]);
+      },
+    });
+    const error = await failure(client.get(`https://api.test${SECRET_PATH}`, { [name]: "other.test" }));
+    expect(error).toBe("https://api.test: the Host header comes from the URL");
+    expect(resolved).toEqual([]);
+  });
+
   test("a scheme other than http fails with the scheme only", async () => {
     const error = await failure(new HttpClient(Egress.Any).get(`ftp://api.test${SECRET_PATH}`));
     expect(error).toBe("ftp: an http or https URL is expected");

@@ -193,6 +193,22 @@ def test_an_unusable_url_is_refused_before_resolving(url: str, message: str) -> 
     assert resolved == []
 
 
+@pytest.mark.parametrize("name", ["Host", "host", "HOST"])
+def test_a_host_header_is_refused_before_resolving_as_the_url_sets_it(name: str) -> None:
+    resolved: list[str] = []
+
+    def resolve(host: str, _port: int) -> Sequence[IpAddress]:
+        resolved.append(host)
+        return []
+
+    with pytest.raises(HttpError) as failed:
+        HttpClient(Egress.ANY, resolve=resolve).get(
+            "https://api.test/s?token=secret", headers={name: "other.test"}
+        )
+    assert str(failed.value) == "https://api.test: the Host header comes from the URL"
+    assert resolved == []
+
+
 def test_a_name_without_address_or_connection_fails_with_its_name(server: Server) -> None:
     with pytest.raises(HttpError, match="resolves to no address"):
         HttpClient(Egress.ANY, resolve=resolver({})).get("http://nowhere.test/")

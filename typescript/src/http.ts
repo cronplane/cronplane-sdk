@@ -176,6 +176,10 @@ export class HttpClient {
     options: { readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array } = {},
   ): Promise<Response> {
     let current: Request = { method: method.toUpperCase(), url, headers: { ...options.headers }, body: options.body };
+    // Bun checks the certificate against a Host header: the URL alone names the server.
+    if (Object.keys(current.headers).some((name) => name.toLowerCase() === "host")) {
+      throw new HttpError(`${parseTarget(url).origin}: the Host header comes from the URL`);
+    }
     for (let hop = 0; hop <= this.maxRedirects; hop++) {
       const response = await this.send(current);
       const location = response.headers.get("location");
