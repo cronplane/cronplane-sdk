@@ -130,31 +130,53 @@ const WORD_BYTES = 39;
 const SENT_PIECE = 65_536;
 /** The most bytes of a line of an answer, its CRLF included: smtplib reads no more either. */
 const ANSWER_LINE = 8192;
+/** The enhanced status code that may start the text of an answer (RFC 3463). */
+const STATUS = /^[245]\.[0-9]{1,3}\.[0-9]{1,3}(?= |$)/;
 /** The most lines of one answer: an EHLO answer has some 20. */
 const ANSWER_LINES = 100;
+
+/** The user and the password of a URL with a character that has to be percent-encoded and that Python refuses or reads unlike `URL`. */
+const RAW_LOGIN = /^[^:/?#]*:\/\/[^/?#]*[[\]\u0080-\uffff][^/?#]*@/;
+const LOGIN_NOT_ENCODED = "the user or the password of the URL of the server is not percent-encoded";
 
 function decoded(text: string): string {
   try {
     return decodeURIComponent(text);
   } catch {
-    throw new SmtpError("the user or the password of the URL of the server is not percent-encoded");
+    throw new SmtpError(LOGIN_NOT_ENCODED);
   }
 }
 
 /** `url` split, when it is `smtp://` or `smtps://` with a host. The URL holds a password: no error shows it. */
 function serverOf(url: string): Server {
-  const parts = URL.parse(url);
-  const port = parts === null ? undefined : PORTS.get(parts.protocol);
-  if (parts === null || port === undefined) {
+  const scheme = /^(smtps?):\/\//i.exec(url)?.[1]?.toLowerCase();
+  const fallback = scheme === undefined ? undefined : PORTS.get(`${scheme}:`);
+  if (fallback === undefined) {
     throw new SmtpError("the URL of the server starts with smtp:// or smtps://");
   }
-  if (parts.hostname === "") {
+  if (RAW_LOGIN.test(url)) {
+    throw new SmtpError(LOGIN_NOT_ENCODED);
+  }
+  // A `/`, `?` or `#` of a password not encoded cuts the host there: the URL
+  // then does not parse, or its port, path, query or fragment holds the rest of
+  // the password. No part of it goes into the error.
+  // `URL.parse` gives null for a user or a port without a host.
+  const authority = url.slice(url.indexOf("//") + 2).replace(/[/?#].*$/s, "");
+  if (/^(?::|$)/.test(authority.slice(authority.lastIndexOf("@") + 1))) {
     throw new SmtpError("the URL of the server has no host");
+  }
+  const parts = URL.parse(url);
+  const port = parts === null ? 0 : parts.port === "" ? fallback : Number(parts.port);
+  if (parts === null || port === 0 || !["", "/"].includes(parts.pathname) || /[?#]/.test(url)) {
+    throw new SmtpError("the URL of the server has no valid port: percent-encode the user and the password");
+  }
+  if (parts.username === "" && parts.password !== "") {
+    throw new SmtpError("the URL of the server has a password but no user");
   }
   return {
     tls: parts.protocol === "smtps:",
     host: parts.hostname.replace(/^\[(.*)\]$/, "$1"),
-    port: parts.port === "" ? port : Number(parts.port),
+    port,
     user: parts.username === "" ? undefined : decoded(parts.username),
     password: decoded(parts.password),
   };
@@ -481,13 +503,13 @@ class Session {
     }
   }
 
-  async reply(): Promise<Reply> {
+  async reply(shown = true): Promise<Reply> {
     const lines: string[] = [];
     for (;;) {
       const line = await this.line();
       const code = Number(line.slice(0, 3));
       if (!/^[0-9]{3}[ -]/.test(`${line} `)) {
-        throw new Error(`not an SMTP answer: ${JSON.stringify(line.slice(0, 80))}`);
+        throw new Error(shown ? `not an SMTP answer: ${JSON.stringify(line.slice(0, 80))}` : "not an SMTP answer");
       }
       lines.push(line.slice(4));
       if (line.charAt(3) !== "-") {
@@ -532,6 +554,20 @@ class Session {
       throw new SmtpError(`${said}: the server answered ${String(reply.code)} ${reply.lines.at(-1) ?? ""}`);
     }
     return reply;
+  }
+
+  /**
+   * Sends `command`, a step of a login that `said` names; an answer of another
+   * code than `expected` fails. The error has the codes of the server only: its
+   * text may repeat `command`.
+   */
+  async login(command: string, expected: number, said: string): Promise<void> {
+    await this.write(`${command}\r\n`);
+    const reply = await this.reply(false);
+    if (reply.code !== expected) {
+      const status = STATUS.exec(reply.lines.at(-1) ?? "");
+      throw new SmtpError(`${said}: the server answered ${String(reply.code)}${status === null ? "" : ` ${status[0]}`}`);
+    }
   }
 
   /** `EHLO`, else `HELO`: the extensions the server offers, in upper case, none after `HELO`. */
@@ -726,13 +762,14 @@ async function login(session: Session, server: Server, offered: readonly string[
   if (server.user === undefined) {
     return;
   }
-  const mechanisms = offered.find((line) => line.startsWith("AUTH "))?.split(" ") ?? [];
+  // Old servers write `AUTH=LOGIN`, the form before RFC 2554.
+  const mechanisms = offered.filter((line) => /^AUTH[ =]/.test(line)).flatMap((line) => line.slice("AUTH ".length).split(" "));
   if (mechanisms.includes("PLAIN")) {
-    await session.command(`AUTH PLAIN ${base64(`\0${server.user}\0${server.password}`)}`, [235], "AUTH PLAIN");
+    await session.login(`AUTH PLAIN ${base64(`\0${server.user}\0${server.password}`)}`, 235, "AUTH PLAIN");
   } else if (mechanisms.includes("LOGIN")) {
-    await session.command("AUTH LOGIN", [334]);
-    await session.command(base64(server.user), [334], "AUTH LOGIN (user)");
-    await session.command(base64(server.password), [235], "AUTH LOGIN (password)");
+    await session.login("AUTH LOGIN", 334, "AUTH LOGIN");
+    await session.login(base64(server.user), 334, "AUTH LOGIN (user)");
+    await session.login(base64(server.password), 235, "AUTH LOGIN (password)");
   } else {
     throw new SmtpError(`${server.host}: the server offers no way to log in that this client knows (PLAIN, LOGIN)`);
   }

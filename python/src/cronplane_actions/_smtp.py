@@ -10,6 +10,7 @@ clear, it goes to this machine only, or to a host the step names in
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import re
 import smtplib
@@ -21,7 +22,7 @@ from email.message import EmailMessage
 from email.policy import default
 from email.utils import formatdate
 from typing import BinaryIO
-from urllib.parse import SplitResult, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 from ._errors import EgressError, SmtpError
@@ -29,6 +30,12 @@ from ._http import Connect, Egress, Resolve, is_public, system_connect, system_r
 from ._network import AllowedHosts, IpAddress, is_loopback
 
 _PORTS = {"smtp": 587, "smtps": 465}
+# A `%` that does not start two hex digits.
+_NOT_ENCODED = re.compile(r"%(?![0-9A-Fa-f]{2})")
+# The user and the password of a URL with a character that has to be percent-encoded and that
+# urlsplit refuses in an error of its own, or that it reads unlike JavaScript.
+_RAW_LOGIN = re.compile(r"[^:/?#]*://[^/?#]*[\[\]\x80-\U0010ffff][^/?#]*@")
+_LOGIN_NOT_ENCODED = "the user or the password of the URL of the server is not percent-encoded"
 # The most characters of a line, without its CRLF (RFC 5322 §2.1.1).
 _MAX_LINE = 998
 # The bytes sent at a time: the timeout runs for each, so a slow link only fails when it stops.
@@ -38,6 +45,8 @@ _ANSWER_LINES = 100
 # The most bytes of a line of an answer, its CRLF included: the limit of smtplib and of the
 # TypeScript library, over the 512 of RFC 5321 §4.5.3.1.5.
 _ANSWER_LINE = 8192
+# The enhanced status code that may start the text of an answer (RFC 3463).
+_STATUS = re.compile(rb"[245]\.[0-9]{1,3}\.[0-9]{1,3}(?= |$)")
 # `type/subtype`, each a restricted name of RFC 6838: 127 characters at most.
 _MEDIA_TYPE = re.compile(
     r"[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}"
@@ -87,19 +96,81 @@ class _Server:
 
 def _server(url: str) -> _Server:
     """`url` split, when it is `smtp://` or `smtps://` with a host."""
-    parts: SplitResult = urlsplit(url)
-    default = _PORTS.get(parts.scheme)
+    default = _PORTS.get(url.partition("://")[0].lower()) if "://" in url else None
     if default is None:
         raise SmtpError("the URL of the server starts with smtp:// or smtps://")
-    if not parts.hostname:
+    if _RAW_LOGIN.match(url) is not None:
+        raise SmtpError(_LOGIN_NOT_ENCODED)
+    # A `/`, `?` or `#` of a password not encoded cuts the host there: the port,
+    # path, query or fragment then holds the rest of the password. The errors of
+    # urlsplit would show it: none is raised from, nor kept as a context.
+    parts, port = None, 0
+    with contextlib.suppress(ValueError):
+        parts = urlsplit(url)
+        port = default if parts.port is None else parts.port
+    if parts is not None and not parts.hostname:
         raise SmtpError("the URL of the server has no host")
-    try:
-        port = parts.port or default
-    except ValueError as e:
-        raise SmtpError(f"{parts.hostname}: {e}") from e
-    user = unquote(parts.username) if parts.username is not None else None
-    password = unquote(parts.password) if parts.password is not None else None
+    if (
+        parts is None
+        or parts.hostname is None
+        or port == 0
+        or parts.path not in ("", "/")
+        or "?" in url
+        or "#" in url
+    ):
+        raise SmtpError(
+            "the URL of the server has no valid port: percent-encode the user and the password"
+        )
+    if not parts.username and parts.password:
+        raise SmtpError("the URL of the server has a password but no user")
+    user = _decoded(parts.username) if parts.username else None
+    password = None if parts.password is None else _decoded(parts.password)
     return _Server(parts.scheme, parts.hostname, port, user, password)
+
+
+def _login(session: smtplib.SMTP, server: _Server) -> None:
+    """Logs in with the user of the URL, by `PLAIN` or `LOGIN`, as the TypeScript
+    library does; an error never shows what was sent."""
+    if server.user is None:
+        return
+    mechanisms = session.esmtp_features.get("auth", "").upper().split()
+    password = server.password or ""
+    if "PLAIN" in mechanisms:
+        plain = _base64(f"\0{server.user}\0{password}")
+        _ask(session, f"AUTH PLAIN {plain}", 235, "AUTH PLAIN")
+    elif "LOGIN" in mechanisms:
+        _ask(session, "AUTH LOGIN", 334, "AUTH LOGIN")
+        _ask(session, _base64(server.user), 334, "AUTH LOGIN (user)")
+        _ask(session, _base64(password), 235, "AUTH LOGIN (password)")
+    else:
+        raise SmtpError(
+            f"{server.host}: the server offers no way to log in that this client knows "
+            "(PLAIN, LOGIN)"
+        )
+
+
+def _ask(session: smtplib.SMTP, command: str, expected: int, said: str) -> None:
+    """Sends `command`; an answer other than `expected` fails, named by `said`.
+    The error has the codes of the server only: its text may repeat `command`."""
+    code, answer = session.docmd(command)
+    if code == -1:
+        raise smtplib.SMTPServerDisconnected("not an SMTP answer")
+    if code != expected:
+        status = _STATUS.match(answer.split(b"\n")[-1])
+        shown = "" if status is None else f" {status[0].decode()}"
+        raise SmtpError(f"{said}: the server answered {code}{shown}")
+
+
+def _base64(text: str) -> str:
+    return base64.b64encode(text.encode()).decode()
+
+
+def _decoded(text: str) -> str:
+    """`text` percent-decoded, when each `%` starts two hex digits of UTF-8."""
+    if _NOT_ENCODED.search(text) is None:
+        with contextlib.suppress(UnicodeDecodeError):
+            return unquote(text, errors="strict")
+    raise SmtpError(_LOGIN_NOT_ENCODED)
 
 
 class _OverLong(Exception):
@@ -279,9 +350,8 @@ class SmtpClient:
                         "network.plain"
                     )
                 session.starttls(context=ssl.create_default_context(cafile=self.ca_file))
-            if server.user is not None:
-                session.login(server.user, server.password or "")
             session.ehlo_or_helo_if_needed()
+            _login(session, server)
             if international and not session.has_extn("smtputf8"):
                 raise SmtpError(
                     f"{server.host}:{server.port}: an address has non-ASCII characters, and "

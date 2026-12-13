@@ -68,6 +68,8 @@ class Mailbox:
     drops: bool = False
     #: Greets with a line that never ends, and keeps the connection open.
     endless: bool = False
+    #: Its answer, in the place of the usual one, at a step of a login: AUTH, USER or PASSWORD.
+    login_refusals: dict[str, bytes] = field(default_factory=dict[str, bytes])
     #: Its answer to QUIT; None closes the connection without one.
     bye: bytes | None = b"221 bye"
     commands: list[str] = field(default_factory=list[str])
@@ -154,6 +156,22 @@ def mailbox() -> Iterator[Mailbox]:
             if box.bye is not None:
                 self.wfile.write(box.bye + b"\r\n")
 
+        def log_in(self, line: str) -> None:
+            mechanism, _, initial = line.partition(" ")[2].partition(" ")
+            if mechanism == "PLAIN":
+                box.commands.append(base64.b64decode(initial).decode())
+                self.wfile.write(box.login_refusals.get("AUTH", b"235 ok") + b"\r\n")
+                return
+            said: list[str] = []
+            for step, prompt in (("AUTH", b"334 VXNlcm5hbWU6"), ("USER", b"334 UGFzc3dvcmQ6")):
+                if step in box.login_refusals:
+                    self.wfile.write(box.login_refusals[step] + b"\r\n")
+                    return
+                self.wfile.write(prompt + b"\r\n")
+                said.append(base64.b64decode(self.rfile.readline().strip()).decode())
+            box.commands.append(f"LOGIN {' '.join(said)}")
+            self.wfile.write(box.login_refusals.get("PASSWORD", b"235 ok") + b"\r\n")
+
         def ramble(self) -> None:
             self.wfile.write(b"220 " + b"a" * 20_000)
             self.rfile.read()
@@ -193,8 +211,7 @@ def mailbox() -> Iterator[Mailbox]:
                     self.quit()
                     return
                 elif verb == "AUTH":
-                    box.commands.append(base64.b64decode(line.split(" ")[2]).decode())
-                    self.say("235 ok")
+                    self.log_in(line)
 
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Session)
     # A client that never closes its connection must not hold the test.
@@ -402,17 +419,83 @@ def test_a_refusal_of_every_recipient_is_an_error_that_names_each(mailbox: Mailb
         send(SmtpClient(Egress.ANY, timeout=5), mailbox.url())
 
 
+#: The error of a URL whose port cannot be read: it names no part of the URL.
+NO_PORT = r"^the URL of the server has no valid port: percent-encode the user and the password$"
+NOT_ENCODED = r"^the user or the password of the URL of the server is not percent-encoded$"
+
+
 @pytest.mark.parametrize(
     ("url", "why"),
     [
         ("http://127.0.0.1", r"^the URL of the server starts with smtp:// or smtps://$"),
+        ("not a url", r"^the URL of the server starts with smtp:// or smtps://$"),
+        ("http://127.0.0.1/smtp://", r"^the URL of the server starts with smtp:// or smtps://$"),
+        ("smtp", r"^the URL of the server starts with smtp:// or smtps://$"),
         ("smtp://", r"^the URL of the server has no host$"),
-        ("smtp://127.0.0.1:port", r"^127\.0\.0\.1: "),
+        ("smtp:///path", r"^the URL of the server has no host$"),
+        ("smtp://u:pw@", r"^the URL of the server has no host$"),
+        ("smtp://u:pw@:587", r"^the URL of the server has no host$"),
+        ("smtp://:587/", r"^the URL of the server has no host$"),
+        ("smtp://127.0.0.1:port", NO_PORT),
+        ("smtp://127.0.0.1:0", NO_PORT),
+        ("smtp://127.0.0.1/path", NO_PORT),
+        ("smtp://127.0.0.1/smtp://", NO_PORT),
+        ("smtp://127.0.0.1/x://\u00e9@127.0.0.1", NO_PORT),
+        ("smtp://127.0.0.1?", NO_PORT),
+        ("smtp://127.0.0.1#", NO_PORT),
+        ("smtp://bot:p@127.0.0.1:65536", NO_PORT),
+        ("smtp://bot:p%ss@127.0.0.1", NOT_ENCODED),
+        ("smtp://bot:%ff@127.0.0.1", NOT_ENCODED),
+        ("smtp://b%zz:p@127.0.0.1", NOT_ENCODED),
+        ("smtp://bot:p[ss@127.0.0.1", NOT_ENCODED),
+        ("smtp://bot:p]ss@127.0.0.1", NOT_ENCODED),
+        ("smtp://bot:p\u00e9ss@127.0.0.1", NOT_ENCODED),
+        ("smtp://b\u00e9:p@127.0.0.1", NOT_ENCODED),
+        # What NFKC makes `a/c`: the error of urlsplit shows the password.
+        ("smtp://bot:p\u2100ss@127.0.0.1", NOT_ENCODED),
+        ("smtp://bot:p[s@s@127.0.0.1", NOT_ENCODED),
+        ("smtp://bot:p@[zz]", NO_PORT),
+        ("smtp://bot:p@[::1", NO_PORT),
     ],
 )
 def test_the_url_of_the_server_is_smtp_or_smtps_with_a_host(url: str, why: str) -> None:
     with pytest.raises(SmtpError, match=why):
         send(SmtpClient(Egress.ANY), url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "smtp://bot:se/cret@relay.test",
+        "smtp://bot:se#cret@relay.test:25",
+        "smtp://bot:2024/cret@relay.test",
+        "smtp://bot:2024?cret@relay.test",
+        "smtp://bot:2024#cret@relay.test",
+    ],
+)
+def test_a_password_not_percent_encoded_stays_out_of_the_error(url: str) -> None:
+    with pytest.raises(SmtpError, match=NO_PORT) as caught:
+        send(SmtpClient(Egress.ANY), url)
+    assert "bot" not in str(caught.value)
+    assert "cret" not in str(caught.value)
+    assert "2024" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "smtp://bot:se\u2100cret@relay.test",
+        "smtp://bot:se\u2100cret",
+        "smtp://bot:cret@[zz]",
+        "smtp://bot:2024cret/@relay.test",
+    ],
+)
+def test_the_error_of_a_url_keeps_no_error_that_shows_the_password(url: str) -> None:
+    with pytest.raises(SmtpError) as caught:
+        send(SmtpClient(Egress.ANY), url)
+    assert "cret" not in str(caught.value)
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
 
 
 def test_a_message_has_a_recipient(mailbox: Mailbox) -> None:
@@ -983,6 +1066,117 @@ def test_the_allowed_hosts_check_the_port_too(mailbox: Mailbox) -> None:
     with pytest.raises(EgressError, match=re.escape(f"relay.test:{mailbox.port}")):
         send(far(mailbox, allowed=allowed), mailbox.url("relay.test"))
     assert mailbox.commands == []
+
+
+@pytest.mark.parametrize("offer", ["AUTH LOGIN", "AUTH=LOGIN"])
+def test_the_user_of_the_url_logs_in_by_login_when_the_server_offers_it_alone(
+    mailbox: Mailbox, offer: str
+) -> None:
+    mailbox.offers = [offer]
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot:secret@"))
+    assert mailbox.commands[:3] == ["EHLO", "AUTH", "LOGIN bot secret"]
+    assert len(mailbox.messages) == 1
+
+
+def test_the_mechanisms_of_both_forms_of_the_offer_count(mailbox: Mailbox) -> None:
+    mailbox.offers = ["AUTH=LOGIN", "AUTH PLAIN"]
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot:secret@"))
+    assert mailbox.commands[:3] == ["EHLO", "AUTH", "\0bot\0secret"]
+
+
+def test_an_extension_whose_name_ends_by_auth_offers_no_mechanism(mailbox: Mailbox) -> None:
+    mailbox.offers = ["X-AUTH PLAIN"]
+    with pytest.raises(SmtpError, match=r"offers no way to log in that this client knows"):
+        send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot:secret@"))
+
+
+def test_the_url_of_the_server_may_end_with_a_slash(mailbox: Mailbox) -> None:
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url() + "/")
+    assert len(mailbox.messages) == 1
+
+
+def test_a_login_the_server_refuses_or_does_not_offer_is_an_error_that_shows_no_password(
+    mailbox: Mailbox,
+) -> None:
+    client, url = SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot:secret@")
+    none = "127.0.0.1: the server offers no way to log in that this client knows (PLAIN, LOGIN)"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(none)}$"):
+        send(client, url)
+    mailbox.offers = ["AUTH PLAIN"]
+    mailbox.login_refusals = {"AUTH": b"535 bad credentials"}
+    with pytest.raises(SmtpError, match=r"^AUTH PLAIN: the server answered 535$"):
+        send(client, url)
+    mailbox.offers = ["AUTH LOGIN"]
+    for step, said in [
+        ("AUTH", "AUTH LOGIN"),
+        ("USER", "AUTH LOGIN (user)"),
+        ("PASSWORD", "AUTH LOGIN (password)"),
+    ]:
+        mailbox.login_refusals = {step: b"535 bad credentials"}
+        why = f"{said}: the server answered 535"
+        with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+            send(client, url)
+    assert mailbox.messages == []
+
+
+#: `secret` in base64, the password as LOGIN sends it.
+SENT = base64.b64encode(b"secret")
+
+
+@pytest.mark.parametrize(
+    ("answer", "codes"),
+    [
+        (b"535 5.7.8 bad credentials", "535 5.7.8"),
+        (b"535-5.7.8 first\r\n535 5.7.9 last", "535 5.7.9"),
+        (b"535 5.7.8", "535 5.7.8"),
+        (b"535 5.7.8x", "535"),
+        (b"535 9.7.8 x", "535"),
+        (b"535 5.123.456 x", "535 5.123.456"),
+        (b"535 5.1234.5 x", "535"),
+        (b"535 5.1.2345 x", "535"),
+        (b"535 no 5.7.8", "535"),
+        (b'500 Command unrecognized: "' + SENT + b'"', "500"),
+        (b"500 " + SENT, "500"),
+    ],
+)
+@pytest.mark.parametrize(
+    "login",
+    [("AUTH PLAIN", "AUTH", "AUTH PLAIN"), ("AUTH LOGIN", "PASSWORD", "AUTH LOGIN (password)")],
+)
+def test_the_error_of_a_login_tells_the_codes_of_the_server_not_its_text(
+    mailbox: Mailbox, login: tuple[str, str, str], answer: bytes, codes: str
+) -> None:
+    offer, step, said = login
+    mailbox.offers, mailbox.login_refusals = [offer], {step: answer}
+    why = f"{said}: the server answered {codes}"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot:secret@"))
+
+
+@pytest.mark.parametrize(("offer", "step"), [("AUTH PLAIN", "AUTH"), ("AUTH LOGIN", "PASSWORD")])
+def test_an_answer_to_a_login_without_a_code_is_not_shown(
+    mailbox: Mailbox, offer: str, step: str
+) -> None:
+    mailbox.offers, mailbox.login_refusals = [offer], {step: SENT}
+    with pytest.raises(SmtpError, match=r"^127\.0\.0\.1:\d+: not an SMTP answer$") as caught:
+        send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials="bot:secret@"))
+    assert SENT.decode() not in repr(caught.value.__cause__)
+
+
+def test_a_password_without_a_user_is_refused_before_any_connection(mailbox: Mailbox) -> None:
+    mailbox.offers = ["AUTH PLAIN"]
+    why = "the URL of the server has a password but no user"
+    with pytest.raises(SmtpError, match=rf"^{re.escape(why)}$"):
+        send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials=":secret@"))
+    assert mailbox.commands == []
+
+
+@pytest.mark.parametrize("credentials", ["@", ":@"])
+def test_an_empty_user_and_password_log_nothing_in(mailbox: Mailbox, credentials: str) -> None:
+    mailbox.offers = ["AUTH PLAIN"]
+    send(SmtpClient(Egress.ANY, timeout=5), mailbox.url(credentials=credentials))
+    assert "AUTH" not in mailbox.commands
+    assert len(mailbox.messages) == 1
 
 
 def test_a_user_without_a_password_logs_in_with_an_empty_one(mailbox: Mailbox) -> None:

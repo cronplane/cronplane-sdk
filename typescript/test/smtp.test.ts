@@ -460,10 +460,26 @@ describe("the SMTP client", () => {
     expect(box.messages.length).toBe(1);
   });
 
-  test("the user of the URL logs in by LOGIN when the server offers it alone", async () => {
-    box.offers = ["AUTH LOGIN"];
+  test.each(["AUTH LOGIN", "AUTH=LOGIN"])("the user of the URL logs in by LOGIN when the server offers it alone: %s", async (offer) => {
+    box.offers = [offer];
     await near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE);
     expect(box.commands.slice(0, 3)).toEqual(["EHLO", "AUTH", "LOGIN bot secret"]);
+    expect(box.messages.length).toBe(1);
+  });
+
+  test("the mechanisms of both forms of the offer count", async () => {
+    box.offers = ["AUTH=LOGIN", "AUTH PLAIN"];
+    await near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE);
+    expect(box.commands.slice(0, 3)).toEqual(["EHLO", "AUTH", "PLAIN bot secret"]);
+  });
+
+  test("an extension whose name ends by AUTH offers no mechanism", async () => {
+    box.offers = ["X-AUTH PLAIN"];
+    await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), /offers no way to log in that this client knows/);
+  });
+
+  test("the URL of the server may end with a slash", async () => {
+    await near().send(`${box.url()}/`, MESSAGE);
     expect(box.messages.length).toBe(1);
   });
 
@@ -471,8 +487,58 @@ describe("the SMTP client", () => {
     await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), /^127\.0\.0\.1: the server offers no way to log in/);
     box.offers = ["AUTH PLAIN"];
     box.answers.set("AUTH", "535 bad credentials");
-    await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), new SmtpError("AUTH PLAIN: the server answered 535 bad credentials"));
+    await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), new SmtpError("AUTH PLAIN: the server answered 535"));
     expect(box.messages).toEqual([]);
+  });
+
+  // `secret` in base64, the password as LOGIN sends it.
+  const sent = Buffer.from("secret").toString("base64");
+  const steps = [
+    ["AUTH PLAIN", "AUTH", "AUTH PLAIN"],
+    ["AUTH LOGIN", "PASSWORD", "AUTH LOGIN (password)"],
+  ] as const;
+  const answers = [
+    ["535 5.7.8 bad credentials", "535 5.7.8"],
+    ["535-5.7.8 first\r\n535 5.7.9 last", "535 5.7.9"],
+    ["535 5.7.8", "535 5.7.8"],
+    ["535 5.7.8x", "535"],
+    ["535 9.7.8 x", "535"],
+    ["535 5.123.456 x", "535 5.123.456"],
+    ["535 5.1234.5 x", "535"],
+    ["535 5.1.2345 x", "535"],
+    ["535 no 5.7.8", "535"],
+    [`500 Command unrecognized: "${sent}"`, "500"],
+    [`500 ${sent}`, "500"],
+  ] as const;
+  test.each(steps.flatMap(([offer, step, said]) => answers.map(([answer, codes]) => [offer, step, said, answer, codes] as const)))(
+    "the error of a login tells the codes of the server, not its text: %s, %s, %s, %j",
+    async (offer, step, said, answer, codes) => {
+      box.offers = [offer];
+      box.answers.set(step, answer);
+      await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), new SmtpError(`${said}: the server answered ${codes}`));
+    },
+  );
+
+  test.each(steps)("an answer to a login without a code is not shown: %s", async (offer, step) => {
+    box.offers = [offer];
+    box.answers.set(step, sent);
+    const error: unknown = await near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SmtpError);
+    expect((error as SmtpError).message).toMatch(/^127\.0\.0\.1:\d+: not an SMTP answer$/);
+    expect(String((error as SmtpError).cause)).not.toContain(sent);
+  });
+
+  test("a password without a user is refused before any connection", async () => {
+    box.offers = ["AUTH PLAIN"];
+    await rejects(near().send(box.url("127.0.0.1", ":secret@"), MESSAGE), new SmtpError("the URL of the server has a password but no user"));
+    expect(box.commands).toEqual([]);
+  });
+
+  test.each(["@", ":@"])("an empty user and password log nothing in: %s", async (credentials) => {
+    box.offers = ["AUTH PLAIN"];
+    await near().send(box.url("127.0.0.1", credentials), MESSAGE);
+    expect(box.commands).not.toContain("AUTH");
+    expect(box.messages.length).toBe(1);
   });
 
   // An encoded word of `a`, CR, LF, `B`, and the text left of it.
@@ -579,14 +645,63 @@ describe("the SMTP client", () => {
     expect(box.messages).toEqual([]);
   });
 
+  const startsWith = /^the URL of the server starts with smtp:\/\/ or smtps:\/\/$/;
+  const noPort = /^the URL of the server has no valid port: percent-encode the user and the password$/;
+  const notEncoded = /^the user or the password of the URL of the server is not percent-encoded$/;
   test.each([
-    ["http://127.0.0.1", /starts with smtp:\/\/ or smtps:\/\//],
-    ["not a url", /starts with smtp:\/\/ or smtps:\/\//],
-    ["smtp://", /starts with smtp:\/\/ or smtps:\/\/|has no host/],
-    ["smtp://bot:%zz@127.0.0.1", /is not percent-encoded/],
+    ["http://127.0.0.1", startsWith],
+    ["not a url", startsWith],
+    ["http://127.0.0.1/smtp://", startsWith],
+    ["smtp", startsWith],
+    ["smtp://", /^the URL of the server has no host$/],
+    ["smtp:///path", /^the URL of the server has no host$/],
+    ["smtp://u:pw@", /^the URL of the server has no host$/],
+    ["smtp://u:pw@:587", /^the URL of the server has no host$/],
+    ["smtp://:587/", /^the URL of the server has no host$/],
+    ["smtp://127.0.0.1:port", noPort],
+    ["smtp://127.0.0.1:0", noPort],
+    ["smtp://127.0.0.1/path", noPort],
+    ["smtp://127.0.0.1/smtp://", noPort],
+    ["smtp://127.0.0.1/x://\u00e9@127.0.0.1", noPort],
+    ["smtp://127.0.0.1?", noPort],
+    ["smtp://127.0.0.1#", noPort],
+    ["smtp://bot:p@127.0.0.1:65536", noPort],
+    ["smtp://bot:p%ss@127.0.0.1", notEncoded],
+    ["smtp://bot:%ff@127.0.0.1", notEncoded],
+    ["smtp://b%zz:p@127.0.0.1", notEncoded],
+    ["smtp://bot:p[ss@127.0.0.1", notEncoded],
+    ["smtp://bot:p]ss@127.0.0.1", notEncoded],
+    ["smtp://bot:p\u00e9ss@127.0.0.1", notEncoded],
+    ["smtp://b\u00e9:p@127.0.0.1", notEncoded],
+    ["smtp://bot:p\u2100ss@127.0.0.1", notEncoded],
+    ["smtp://bot:p[s@s@127.0.0.1", notEncoded],
+    ["smtp://bot:p@[zz]", noPort],
+    ["smtp://bot:p@[::1", noPort],
   ])("the URL %s is refused", async (url, why) => {
     await rejects(near().send(url, MESSAGE), why);
   });
+
+  test.each([
+    "smtp://bot:se/cret@relay.test",
+    "smtp://bot:se#cret@relay.test:25",
+    "smtp://bot:2024/cret@relay.test",
+    "smtp://bot:2024?cret@relay.test",
+    "smtp://bot:2024#cret@relay.test",
+  ])(
+    "a password not percent-encoded stays out of the error: %s",
+    async (url) => {
+      const said = await near()
+        .send(url, MESSAGE)
+        .then(
+          () => "sent",
+          (e: unknown) => (e instanceof SmtpError ? e.message : `not an SmtpError: ${String(e)}`),
+        );
+      expect(said).toMatch(noPort);
+      expect(said).not.toContain("bot");
+      expect(said).not.toContain("cret");
+      expect(said).not.toContain("2024");
+    },
+  );
 
   test("a message has a recipient and addresses", async () => {
     await rejects(near().send(box.url(), { ...MESSAGE, to: [] }), /one recipient at least/);
@@ -1039,12 +1154,13 @@ describe("the SMTP client", () => {
   });
 
   test.each([
+    ["AUTH", "AUTH LOGIN"],
     ["USER", "AUTH LOGIN (user)"],
     ["PASSWORD", "AUTH LOGIN (password)"],
   ])("a LOGIN step the server refuses is named: %s", async (step, said) => {
     box.offers = ["AUTH LOGIN"];
     box.answers.set(step, "535 no");
-    await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), new SmtpError(`${said}: the server answered 535 no`));
+    await rejects(near().send(box.url("127.0.0.1", "bot:secret@"), MESSAGE), new SmtpError(`${said}: the server answered 535`));
   });
 
   test.each([
