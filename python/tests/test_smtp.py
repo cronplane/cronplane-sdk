@@ -7,6 +7,7 @@ import contextlib
 import email
 import email.policy
 import ipaddress
+import quopri
 import re
 import smtplib
 import socket
@@ -18,6 +19,7 @@ import time
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from email.message import EmailMessage
 
 import pytest
@@ -327,7 +329,9 @@ def test_a_message_goes_to_this_machine_in_clear(mailbox: Mailbox) -> None:
         "Taux mis à jour",
         "ops@example.com, dev@example.com",
     )
-    assert message["Date"]
+    # In UTC, as the TypeScript library writes it: `-0000` is a time zone not known.
+    date = rb"\r\nDate: [A-Z][a-z]{2}, \d\d [A-Z][a-z]{2} \d{4} \d\d:\d\d:\d\d \+0000\r\n"
+    assert re.search(date, mailbox.raw[0]) is not None
     assert message["Message-ID"]
     text, html = message.get_body(("plain",)), message.get_body(("html",))
     assert text is not None
@@ -658,9 +662,11 @@ def test_an_attachment_name_with_accents_arrives_readable(mailbox: Mailbox) -> N
 @pytest.fixture
 def fixed_stamps(monkeypatch: pytest.MonkeyPatch) -> None:
     """The same Date and Message-ID for every message: the same size each time."""
-    monkeypatch.setattr(
-        "cronplane_actions._smtp.formatdate", lambda: "Thu, 10 Dec 2026 09:00:00 -0000"
-    )
+
+    def fixed(_moment: datetime) -> str:
+        return "Thu, 10 Dec 2026 09:00:00 +0000"
+
+    monkeypatch.setattr("cronplane_actions._smtp.format_datetime", fixed)
     monkeypatch.setattr("cronplane_actions._smtp.uuid4", lambda: uuid.UUID(int=1))
 
 
@@ -1360,6 +1366,18 @@ def test_a_body_goes_in_base64_to_a_server_without_8bitmime(
     assert mailbox.raw[0].isascii()
 
 
+@pytest.mark.parametrize("body", ["a", "é\r\nb", "a\rb\n", "a\n\n", "", "a\u2028b"])
+def test_a_body_arrives_as_the_flow_wrote_it(mailbox: Mailbox, body: str) -> None:
+    sending(mailbox, text=body, html=body)
+    sending(mailbox, text=None, html=body)
+    parts = [
+        part for sent in mailbox.messages for part in sent[2].walk() if not part.is_multipart()
+    ]
+    assert [part.get_content_type() for part in parts] == ["text/plain", "text/html", "text/html"]
+    assert [part.get_content_charset() for part in parts] == ["utf-8"] * 3
+    assert [part.get_payload(decode=True) for part in parts] == [body.encode()] * 3
+
+
 #: An encoded word of `a`, CR, LF, `B`, and the text left of it.
 WORD, PLAIN_WORD = "=?utf-8?B?YQ0KQg==?=", "=utf-8?B?YQ0KQg==="
 
@@ -1586,6 +1604,49 @@ def test_a_long_header_is_folded_and_arrives_whole(
         assert str(kept[where]) == value
 
 
+def read_by_rfc_2047(raw: bytes, name: str) -> str:
+    """A header unfolded and decoded without the email package, whose reader
+    would hide what its writer gets wrong: the spaces between two encoded words
+    are no text."""
+    lines = raw.partition(b"\r\n\r\n")[0].decode().replace("\r\n ", " ").split("\r\n")
+    [value] = [line.removeprefix(f"{name}:") for line in lines if line.startswith(f"{name}:")]
+    value = re.sub(r"(\?=) +(?==\?)", r"\1", value.strip(" "))
+
+    def decoded(word: re.Match[str]) -> str:
+        if word[1] in "bB":
+            return base64.b64decode(word[2]).decode()
+        return quopri.decodestring(word[2].replace("_", " ")).decode()
+
+    return re.sub(r"=\?utf-8\?([bBqQ])\?([^?]*)\?=", decoded, value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "flow déjà du échoué, déjà : n° été résumé",
+        f"Votre document https://example.com/{'a' * 45} est prêt, déjà signé",
+        "signé équipe signé été déjà document à",
+        "échoué été déjà déjà la n°",
+        "\U0001f600 " * 20 + "fin",
+    ],
+)
+def test_a_long_text_with_accents_keeps_each_of_its_spaces(mailbox: Mailbox, text: str) -> None:
+    sending(
+        mailbox,
+        subject=text,
+        sender=f'"{text}" <flows@example.com>',
+        to=[f'"{text}" <ops@example.com>', "dev@example.com"],
+        cc=[f'"{text}" <cc@example.com>'],
+        reply_to=f'"{text}" <reply@example.com>',
+    )
+    raw = mailbox.raw[0]
+    assert read_by_rfc_2047(raw, "Subject") == text
+    assert read_by_rfc_2047(raw, "From") == f"{text} <flows@example.com>"
+    assert read_by_rfc_2047(raw, "To") == f"{text} <ops@example.com>, dev@example.com"
+    assert read_by_rfc_2047(raw, "Cc") == f"{text} <cc@example.com>"
+    assert read_by_rfc_2047(raw, "Reply-To") == f"{text} <reply@example.com>"
+
+
 def test_a_header_line_is_counted_in_bytes(mailbox: Mailbox) -> None:
     mailbox.offers = ["SMTPUTF8", "8BITMIME"]
     sending(mailbox, to=[f"{'é' * 492}@example.com"])
@@ -1670,6 +1731,41 @@ def test_a_header_line_of_78_characters_stays_whole_and_one_more_is_folded(
     assert [len(line) for line in subject_lines(mailbox.raw[0])] == [78]
     assert len(subject_lines(mailbox.raw[1])) == 2
     assert all(len(line) <= 78 for line in subject_lines(mailbox.raw[1]))
+
+
+@pytest.mark.parametrize(
+    ("subject", "lines"),
+    [
+        (
+            f"{'a' * 30} {'b' * 30} {'c' * 30}",
+            [f"Subject: {'a' * 30} {'b' * 30}", f" {'c' * 30}"],
+        ),
+        (f"{'a' * 69} c", [f"Subject: {'a' * 69}", " c"]),
+        (f"{'a' * 10} {'b' * 59} c", [f"Subject: {'a' * 10}", f" {'b' * 59} c"]),
+        (
+            f"é{'a' * 37}",
+            ["Subject: =?utf-8?B?w6lhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh?="],
+        ),
+        (
+            f"é{'a' * 38}",
+            [
+                "Subject: =?utf-8?B?w6lhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh?=",
+                " =?utf-8?B?YQ==?=",
+            ],
+        ),
+    ],
+)
+def test_a_subject_is_cut_at_the_last_place_that_fits(
+    mailbox: Mailbox, subject: str, lines: list[str]
+) -> None:
+    sending(mailbox, subject=subject)
+    assert subject_lines(mailbox.raw[0]) == [line.encode() for line in lines]
+
+
+def test_a_line_with_no_space_that_fits_is_folded_before_the_next_one(mailbox: Mailbox) -> None:
+    sending(mailbox, sender=f"{'N' * 90} x y <flows@example.com>")
+    start = f"From:\r\n {'N' * 90}\r\n x y <flows@example.com>\r\nTo: "
+    assert mailbox.raw[0].startswith(start.encode())
 
 
 def test_a_word_of_77_characters_goes_as_written_and_one_of_78_is_encoded(

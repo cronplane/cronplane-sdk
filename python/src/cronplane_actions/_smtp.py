@@ -18,9 +18,10 @@ import socket
 import ssl
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.policy import default
-from email.utils import formatdate
+from email.utils import format_datetime
 from typing import BinaryIO
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
@@ -38,6 +39,10 @@ _RAW_LOGIN = re.compile(r"[^:/?#]*://[^/?#]*[\[\]\x80-\U0010ffff][^/?#]*@")
 _LOGIN_NOT_ENCODED = "the user or the password of the URL of the server is not percent-encoded"
 # The most characters of a line, without its CRLF (RFC 5322 §2.1.1).
 _MAX_LINE = 998
+# The characters of a line a header keeps to when it can be folded.
+_FOLD_AT = 78
+# The bytes of text in one encoded word: in base64 it stays under the 75 characters of RFC 2047.
+_WORD_BYTES = 39
 # The bytes sent at a time: the timeout runs for each, so a slow link only fails when it stops.
 _SENT_PIECE = 65_536
 # The most lines of an answer: a server that never ends one fills no memory.
@@ -83,6 +88,10 @@ _ITEM = re.compile(
 # What RFC 5322 keeps out of a plain display name: `Acme: Billing` would
 # read as a group, `Acme (x` as a comment.
 _SPECIALS = re.compile(r'[()<>\[\]:;@\\,."]')
+# A character escaped in a quoted name.
+_ESCAPED = re.compile(r"\\(.)")
+# Between two addresses of a header: each starts a line.
+_JOINED = ",\r\n "
 
 
 @dataclass(frozen=True)
@@ -308,15 +317,17 @@ class SmtpClient:
         )
         if text is None and html is None:
             raise SmtpError("a message has a text or an HTML body")
-        message = _message(
-            sender=sender,
-            to=to,
-            cc=cc,
-            reply_to=reply_to,
-            subject=subject,
-            text=text,
-            html=html,
-            attachments=attachments,
+        # The domain of the sender: make_msgid gives the name of this machine.
+        message_id = f"<{uuid4()}@{_bare(sender).rpartition('@')[2]}>"
+        headers = _headers(
+            [
+                ("From", [sender]),
+                ("To", to),
+                ("Cc", cc),
+                ("Reply-To", [] if reply_to is None else [reply_to]),
+            ],
+            subject,
+            message_id,
         )
         envelope_from = _bare(sender)
         # Once each: a refusal counted twice would hide that every one was refused.
@@ -325,8 +336,10 @@ class SmtpClient:
         if reply_to is not None:
             addresses.append(_bare(reply_to))
         international = not all(address.isascii() for address in addresses)
-        # The bytes checked are the bytes sent: SMTPUTF8 keeps every header as written.
-        sent = message.as_bytes(policy=default.clone(linesep="\r\n", utf8=international))
+        # The bytes checked are the bytes sent.
+        sent = headers + _content(text, html, attachments).as_bytes(
+            policy=default.clone(linesep="\r\n")
+        )
         # A name of one long word cannot be folded.
         if any(len(line) > _MAX_LINE for line in sent.partition(b"\r\n\r\n")[0].split(b"\r\n")):
             raise SmtpError(f"the message has a header line over {_MAX_LINE} characters")
@@ -377,7 +390,7 @@ class SmtpClient:
         finally:
             session.close()
         return SentMessage(
-            message_id=str(message["Message-ID"]),
+            message_id=message_id,
             refused=_answers(refused),
         )
 
@@ -422,36 +435,61 @@ class SmtpClient:
         raise SmtpError(f"{server.host}:{server.port}: no connection ({'; '.join(failures)})")
 
 
-def _message(  # noqa: PLR0913 # the parts of a message, each named
-    *,
-    sender: str,
-    to: Sequence[str],
-    cc: Sequence[str],
-    reply_to: str | None,
-    subject: str,
-    text: str | None,
-    html: str | None,
-    attachments: Sequence[Attachment],
-) -> EmailMessage:
+def _headers(
+    addresses: Sequence[tuple[str, Sequence[str]]], subject: str, message_id: str
+) -> bytes:
+    """The headers of a message but those of its content, as the TypeScript library
+    writes them. The email package of Python 3.11 to 3.13 loses a space, or adds
+    one, between two encoded words."""
+    title = _SPACES.sub(" ", _plain(_whole(subject))).strip(" ")
+    headers = [
+        *(f"{name}: {_JOINED.join(map(_header, items))}" for name, items in addresses if items),
+        f"Subject: {_encoded(title)}",
+        f"Date: {format_datetime(datetime.now(UTC))}",
+        f"Message-ID: {message_id}",
+    ]
+    lines = "\r\n".join(headers).split("\r\n")
+    return "".join(f"{_folded(line)}\r\n" for line in lines).encode()
+
+
+def _folded(line: str) -> str:
+    """A line of a header, folded before the last space that keeps it within
+    78 characters, else the first one."""
+    lines: list[str] = []
+    while len(line) > _FOLD_AT:
+        cut = line.rfind(" ", 1, _FOLD_AT + 1)
+        if cut < 0:
+            cut = line.find(" ", 1)
+        if cut < 0:
+            break
+        lines.append(line[:cut])
+        line = line[cut:]
+    return "\r\n".join([*lines, line])
+
+
+def _encoded(value: str) -> str:
+    """A header value: as it is when ASCII of words that fit a line, else in
+    encoded words of UTF-8, each space inside one of them."""
+    if value.isascii() and all(len(word) < _FOLD_AT for word in value.split(" ")):
+        return value
+    words = [""]
+    for character in value:
+        if len(f"{words[-1]}{character}".encode()) > _WORD_BYTES:
+            words.append("")
+        words[-1] += character
+    return "\r\n ".join(f"=?utf-8?B?{_base64(word)}?=" for word in words)
+
+
+def _content(text: str | None, html: str | None, attachments: Sequence[Attachment]) -> EmailMessage:
     message = EmailMessage()
-    message["From"] = _header(sender)
-    message["To"] = ", ".join(map(_header, to))
-    if cc:
-        message["Cc"] = ", ".join(map(_header, cc))
-    if reply_to is not None:
-        message["Reply-To"] = _header(reply_to)
-    message["Subject"] = _SPACES.sub(" ", _plain(_whole(subject))).strip(" ")
-    message["Date"] = formatdate()
-    # The domain of the sender: make_msgid gives the name of this machine.
-    message["Message-ID"] = f"<{uuid4()}@{_bare(sender).rpartition('@')[2]}>"
     # In base64, as the TypeScript library: a server without 8BITMIME takes ASCII only.
+    # From bytes: the email package changes the line ends of a `str` and adds one.
+    utf8 = {"charset": "utf-8"}
     if text is not None:
-        message.set_content(_whole(text), cte="base64")
+        message.set_content(_whole(text).encode(), "text", "plain", params=utf8, cte="base64")
     if html is not None:
-        if text is None:
-            message.set_content(_whole(html), subtype="html", cte="base64")
-        else:
-            message.add_alternative(_whole(html), subtype="html", cte="base64")
+        add = message.set_content if text is None else message.add_alternative
+        add(_whole(html).encode(), "text", "html", params=utf8, cte="base64")
     for attachment in attachments:
         maintype, _, subtype = attachment.content_type.partition("/")
         message.add_attachment(
@@ -526,9 +564,14 @@ def _bare(item: str) -> str:
 
 def _header(item: str) -> str:
     """`item` for a header: as written, its display name quoted when it has
-    a special character. A plain name has no quote nor backslash to escape."""
+    a special character, in encoded words when it is not ASCII. A plain name has
+    no quote nor backslash to escape."""
     found = _item(item)
     name = (found["name"] or "").strip(" ")
+    if not name.isascii():
+        # Its quotes and escapes are the syntax, not the name.
+        text = _ESCAPED.sub(r"\1", name[1:-1]) if name.startswith('"') else name
+        return f"{_encoded(text)} <{found['address']}>"
     if name.startswith('"') or _SPECIALS.search(name) is None:
         return item
     return f'"{name}" <{found["address"]}>'
