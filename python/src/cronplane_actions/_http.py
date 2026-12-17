@@ -18,7 +18,7 @@ import json
 import socket
 import ssl
 import tempfile
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -157,6 +157,8 @@ class Request:
     url: str
     headers: Mapping[str, str]
     body: bytes | None
+    #: The headers that carry a credential beside the standard ones, in lower case.
+    credentials: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -199,12 +201,15 @@ class HttpClient:
         *,
         headers: Mapping[str, str] | None = None,
         body: bytes | None = None,
+        credentials: Collection[str] = (),
     ) -> Response:
-        first = Request(method.upper(), url, dict(headers or {}), body)
+        """`credentials` names the headers that carry one: a redirect to another origin
+        drops them, as it drops `Authorization` and `Cookie`."""
+        first = Request(method.upper(), url, dict(headers or {}), body, _lower(credentials))
         answer, received, at = self._follow(first, self._read)
         return Response(answer.status, _headers_of(answer), received, at)
 
-    def download(
+    def download(  # noqa: PLR0913 # options, given by name
         self,
         url: str,
         to: Path,
@@ -212,6 +217,7 @@ class HttpClient:
         max_size: int,
         headers: Mapping[str, str] | None = None,
         sha512: bool = False,
+        credentials: Collection[str] = (),
     ) -> Download:
         """Writes the response to `to` as it arrives."""
 
@@ -240,7 +246,7 @@ class HttpClient:
                     )
             return SavedFile(size, short.hexdigest(), long.hexdigest() if long else None)
 
-        first = Request("GET", url, dict(headers or {}), None)
+        first = Request("GET", url, dict(headers or {}), None, _lower(credentials))
         answer, saved, at = self._follow(first, save)
         return Download(answer.status, _headers_of(answer), at, saved)
 
@@ -383,6 +389,10 @@ def _headers_of(answer: http.client.HTTPResponse) -> dict[str, str]:
     return headers
 
 
+def _lower(names: Collection[str]) -> frozenset[str]:
+    return frozenset(name.lower() for name in names)
+
+
 def _target(url: str) -> SplitResult:
     """`url` split, when it is an absolute http(s) URL without credentials, of a valid port."""
     try:
@@ -436,5 +446,6 @@ def follow_redirect(current: Request, location: str, status: int) -> Request:
             k: v for k, v in headers.items() if k.lower() not in ("content-type", "content-length")
         }
     if (old.scheme, old.hostname, _port(old)) != (new.scheme, new.hostname, _port(new)):
-        headers = {k: v for k, v in headers.items() if k.lower() not in _CREDENTIALS}
-    return Request(method, target, headers, body)
+        secret = _CREDENTIALS | current.credentials
+        headers = {k: v for k, v in headers.items() if k.lower() not in secret}
+    return Request(method, target, headers, body, current.credentials)

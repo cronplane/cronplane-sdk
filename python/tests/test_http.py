@@ -138,6 +138,24 @@ def test_credentials_follow_a_redirect_to_the_same_origin_only(server: Server) -
     assert ("authorization" in kept, "cookie" in kept, kept["accept"]) == (False, False, "*/*")
 
 
+@pytest.mark.parametrize(
+    ("to", "kept"),
+    [
+        ("http://a.test/end", True),
+        ("http://a.test:80/end", True),
+        ("http://b.test/end", False),
+        ("http://a.test:81/end", False),
+        ("https://a.test/end", False),
+    ],
+    ids=["same origin", "same port, written", "host", "port", "scheme"],
+)
+def test_a_header_named_as_a_credential_goes_to_the_same_origin_only(to: str, kept: bool) -> None:
+    sent = {"PRIVATE-TOKEN": "s3cr3t", "accept": "*/*"}
+    request = Request("GET", "http://a.test/start", sent, None, frozenset({"private-token"}))
+    followed = follow_redirect(request, to, 302).headers
+    assert ("PRIVATE-TOKEN" in followed, followed["accept"]) == (kept, "*/*")
+
+
 def test_a_post_redirected_by_303_becomes_a_get_without_body(server: Server) -> None:
     server.routes["/form"] = (303, {"location": "/result"}, b"")
     server.routes["/result"] = (200, {}, b"ok")
@@ -687,3 +705,22 @@ def test_https_refuses_a_certificate_for_another_name_or_address(
     with tls_server(tmp_path, san) as (port, ca_file), pytest.raises(HttpError) as failed:
         _client(ca_file).get(f"https://{host}:{port}/")
     assert not isinstance(failed.value, HttpConnectionError)
+
+
+@pytest.mark.parametrize("download", [False, True], ids=["request", "download"])
+def test_a_credential_dropped_by_a_redirect_does_not_come_back(
+    download: bool, server: Server, tmp_path: Path
+) -> None:
+    server.routes["/1"] = (302, {"location": "/2"}, b"")
+    server.routes["/2"] = (302, {"location": f"http://b.test:{server.port}/3"}, b"")
+    server.routes["/3"] = (302, {"location": f"http://a.test:{server.port}/4"}, b"")
+    server.routes["/4"] = (200, {}, b"done")
+    client = HttpClient(
+        Egress.ANY, resolve=resolver({"a.test": ["127.0.0.1"], "b.test": ["127.0.0.1"]})
+    )
+    url, sent, named = f"http://a.test:{server.port}/1", {"X-Key": "s3cr3t"}, ["X-Key"]
+    if download:
+        client.download(url, tmp_path / "f", max_size=10, headers=sent, credentials=named)
+    else:
+        client.request("GET", url, headers=sent, credentials=named)
+    assert ["X-Key" in seen.headers for seen in server.seen] == [True, True, False, False]
