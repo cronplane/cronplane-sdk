@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Generator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -103,3 +105,30 @@ def server() -> Iterator[Server]:
     yield Server(httpd.server_address[1], routes, seen)
     httpd.shutdown()
     httpd.server_close()
+
+
+#: The head of an answer for `answering`, with the length of its body.
+OK = b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n"
+
+
+@contextmanager
+def answering(answer: bytes, *, silent: bool = False) -> Generator[str]:
+    """A server that reads one request, writes `answer` and closes the connection; `silent`,
+    it keeps the connection open, saying nothing more, until the client closes it."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        connection, _ = listener.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(answer)
+            if silent:
+                connection.recv(1)
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}/"
+    finally:
+        thread.join()
+        listener.close()

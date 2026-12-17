@@ -11,15 +11,19 @@ machine only, or to a host the step names in `network.plain`.
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import ipaddress
 import json
 import socket
 import ssl
-from collections.abc import Callable, Mapping, Sequence
+import tempfile
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TypeAlias
+from pathlib import Path
+from typing import TypeAlias, TypeVar
 from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
 
 from ._errors import ActionError, EgressError, HttpConnectionError, HttpError
@@ -31,6 +35,14 @@ Resolve: TypeAlias = Callable[[str, int], Sequence[IpAddress]]
 
 Connect: TypeAlias = Callable[[IpAddress, int, float], socket.socket]
 """A TCP connection to an address and a port, within a timeout in seconds."""
+
+_Body = TypeVar("_Body")
+
+# The only status whose body is the file: 202 is not ready, 206 is a part of it.
+_OK = 200
+
+# What a download holds in memory at once.
+_BLOCK = 64 << 10
 
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 # A GET after them: 303 always, 301 and 302 after a POST (as browsers do).
@@ -116,6 +128,30 @@ class Response:
 
 
 @dataclass(frozen=True)
+class SavedFile:
+    """A response written to a file."""
+
+    size: int
+    #: In lower-case hexadecimal.
+    sha256: str
+    #: Only when the download asks for it.
+    sha512: str | None = None
+
+
+@dataclass(frozen=True)
+class Download:
+    """The answer to a download."""
+
+    status: int
+    #: Names in lower case; a repeated header holds its values joined by ", ".
+    headers: Mapping[str, str]
+    #: The URL that answered, after redirects.
+    url: str
+    #: `None` when the status is not 200: the body is left unread.
+    saved: SavedFile | None
+
+
+@dataclass(frozen=True)
 class Request:
     method: str
     url: str
@@ -164,19 +200,78 @@ class HttpClient:
         headers: Mapping[str, str] | None = None,
         body: bytes | None = None,
     ) -> Response:
-        current = Request(method.upper(), url, dict(headers or {}), body)
+        first = Request(method.upper(), url, dict(headers or {}), body)
+        answer, received, at = self._follow(first, self._read)
+        return Response(answer.status, _headers_of(answer), received, at)
+
+    def download(
+        self,
+        url: str,
+        to: Path,
+        *,
+        max_size: int,
+        headers: Mapping[str, str] | None = None,
+        sha512: bool = False,
+    ) -> Download:
+        """Writes the response to `to` as it arrives."""
+
+        def save(answer: http.client.HTTPResponse, parts: SplitResult) -> SavedFile | None:
+            if answer.status != _OK:
+                return None
+            over = HttpError(f"{origin(parts)}: the download is over {max_size} bytes")
+            if answer.length is not None and answer.length > max_size:
+                raise over
+            size = 0
+            short, long = hashlib.sha256(), hashlib.sha512() if sha512 else None
+            with _whole_file(to) as write:
+                while block := answer.read(_BLOCK):
+                    size += len(block)
+                    if size > max_size:
+                        raise over
+                    short.update(block)
+                    if long is not None:
+                        long.update(block)
+                    write(block)
+                # read(n) gives a body cut before its Content-Length without an error.
+                if answer.length:
+                    raise HttpConnectionError(
+                        f"GET {origin(parts)}: cut after {size} bytes, "
+                        f"{answer.length} more expected"
+                    )
+            return SavedFile(size, short.hexdigest(), long.hexdigest() if long else None)
+
+        first = Request("GET", url, dict(headers or {}), None)
+        answer, saved, at = self._follow(first, save)
+        return Download(answer.status, _headers_of(answer), at, saved)
+
+    def _follow(
+        self, first: Request, receive: Callable[[http.client.HTTPResponse, SplitResult], _Body]
+    ) -> tuple[http.client.HTTPResponse, _Body, str]:
+        """The answer after redirects, what `receive` made of its body, and the URL that gave it."""
+        current = first
         # Same rule as the TypeScript library: the URL alone names the server and its certificate.
         if any(name.lower() == "host" for name in current.headers):
-            raise HttpError(f"{origin(_target(url))}: the Host header comes from the URL")
+            raise HttpError(f"{origin(_target(first.url))}: the Host header comes from the URL")
         for _ in range(self.max_redirects + 1):
-            response = self._send(current)
-            location = response.headers.get("location")
-            if response.status not in _REDIRECTS or location is None:
-                return response
-            current = follow_redirect(current, location, response.status)
-        raise HttpError(f"{origin(urlsplit(url))}: more than {self.max_redirects} redirects")
+            answer, received = self._send(current, receive)
+            location = _headers_of(answer).get("location")
+            if answer.status not in _REDIRECTS or location is None:
+                return answer, received, current.url
+            current = follow_redirect(current, location, answer.status)
+        raise HttpError(f"{origin(urlsplit(first.url))}: more than {self.max_redirects} redirects")
 
-    def _send(self, request: Request) -> Response:
+    def _read(self, answer: http.client.HTTPResponse, parts: SplitResult) -> bytes:
+        body = answer.read(self.max_body + 1)
+        # read(n) gives a body cut before its Content-Length without an error.
+        if answer.length and len(body) <= self.max_body:
+            raise http.client.IncompleteRead(body, answer.length)
+        if len(body) > self.max_body:
+            raise HttpError(f"{origin(parts)}: the response is over {self.max_body} bytes")
+        return body
+
+    def _send(
+        self, request: Request, receive: Callable[[http.client.HTTPResponse, SplitResult], _Body]
+    ) -> tuple[http.client.HTTPResponse, _Body]:
         parts = _target(request.url)
         host = parts.hostname or ""
         port = _port(parts)
@@ -206,10 +301,7 @@ class HttpClient:
         try:
             connection.request(request.method, path, body=request.body, headers=request.headers)
             answer = connection.getresponse()
-            body = answer.read(self.max_body + 1)
-            # read(n) gives a body cut before its Content-Length without an error.
-            if answer.length and len(body) <= self.max_body:
-                raise http.client.IncompleteRead(body, answer.length)
+            return answer, receive(answer, parts)
         except http.client.InvalidURL:
             # Its message and its cause hold the path and the query.
             raise HttpError(
@@ -221,13 +313,6 @@ class HttpClient:
             raise failed(f"{request.method} {origin(parts)}: {e}") from e
         finally:
             connection.close()
-        if len(body) > self.max_body:
-            raise HttpError(f"{origin(parts)}: the response is over {self.max_body} bytes")
-        headers: dict[str, str] = {}
-        for name, value in answer.getheaders():
-            key = name.lower()
-            headers[key] = f"{headers[key]}, {value}" if key in headers else value
-        return Response(answer.status, headers, body, request.url)
 
     def _open(
         self, addresses: Sequence[IpAddress], host: str, port: int, scheme: str
@@ -251,6 +336,51 @@ class HttpClient:
                 failed = HttpConnectionError if broken else HttpError
                 raise failed(f"{host}: TLS: {e}") from e
         raise HttpConnectionError(f"{host}:{port}: no connection ({'; '.join(failures)})")
+
+
+@contextmanager
+def _whole_file(to: Path) -> Generator[Callable[[bytes], None]]:
+    """What writes a file that takes the place of `to` once whole, or leaves nothing."""
+    with _on_disk(to):
+        # Unbuffered: each write meets the error of the disk, and none is left to the close.
+        file = tempfile.NamedTemporaryFile(  # noqa: SIM115 # closed below, errors told apart
+            dir=to.parent, prefix=".download-", delete=False, buffering=0
+        )
+    part = Path(file.name)
+
+    def write(block: bytes) -> None:
+        with _on_disk(to):
+            left = memoryview(block)
+            while left:
+                left = left[file.write(left) :]
+
+    try:
+        with file:
+            yield write
+        with _on_disk(to):
+            # A temporary file is for its user alone; the next steps read this one.
+            part.chmod(0o644)
+            part.replace(to)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def _on_disk(to: Path) -> Generator[None]:
+    """An error of the disk is not one of the connection, which an action tries again."""
+    try:
+        yield
+    except OSError as e:
+        raise ActionError(f"{to}: cannot be written: {e}") from e
+
+
+def _headers_of(answer: http.client.HTTPResponse) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    for name, value in answer.getheaders():
+        key = name.lower()
+        headers[key] = f"{headers[key]}, {value}" if key in headers else value
+    return headers
 
 
 def _target(url: str) -> SplitResult:

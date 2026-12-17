@@ -8,6 +8,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import threading
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
@@ -28,7 +29,7 @@ from cronplane_actions import (
 )
 from cronplane_actions._http import IpAddress, Request, follow_redirect, origin
 
-from .conftest import Server
+from .conftest import OK, Server, answering
 
 
 @pytest.mark.parametrize(
@@ -259,29 +260,6 @@ def test_a_name_without_address_is_a_connection_error() -> None:
         HttpConnectionError, match=re.escape("nowhere.test: the name resolves to no address")
     ):
         HttpClient(Egress.ANY, resolve=resolver({})).get("http://nowhere.test/")
-
-
-@contextmanager
-def answering(answer: bytes, *, silent: bool = False) -> Generator[str]:
-    """A server that reads one request, writes `answer` and closes the connection; `silent`,
-    it keeps the connection open, saying nothing more, until the client closes it."""
-    listener = socket.create_server(("127.0.0.1", 0))
-
-    def serve() -> None:
-        connection, _ = listener.accept()
-        with connection:
-            connection.recv(65536)
-            connection.sendall(answer)
-            if silent:
-                connection.recv(1)
-
-    thread = threading.Thread(target=serve)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{listener.getsockname()[1]}/"
-    finally:
-        thread.join()
-        listener.close()
 
 
 def test_a_connection_closed_without_an_answer_is_a_connection_error() -> None:
@@ -577,6 +555,18 @@ def _get(client: HttpClient, url: str) -> Callable[[Server], Callable[[], object
     return lambda _server: lambda: client.get(url)
 
 
+def _download(answer: bytes) -> Callable[[Server], Callable[[], object]]:
+    """A download of 10 bytes at most from a server that gives `answer`."""
+
+    def request() -> object:
+        with answering(answer) as url, tempfile.TemporaryDirectory() as folder:
+            return HttpClient(Egress.ANY).download(
+                f"{url}{SECRET_PATH.removeprefix('/')}", Path(folder) / "f", max_size=10
+            )
+
+    return lambda _server: request
+
+
 #: Every way the client fails, each with a secret in the path and the query.
 FAILURES: dict[str, Callable[[Server], Callable[[], object]]] = {
     "no address": _get(
@@ -591,6 +581,9 @@ FAILURES: dict[str, Callable[[Server], Callable[[], object]]] = {
     "TLS cut": _tls_cut,
     "TLS closed": _tls_closed,
     "over the limit": _over_limit,
+    "download over the limit": _download(b"HTTP/1.1 200 OK\r\n\r\n0123456789A"),
+    "download announced over the limit": _download(OK % 11),
+    "download cut": _download(OK % 10 + b"abc"),
     "not JSON": _not_json,
     "too many redirects": _redirect_loop,
     "https to http": _to_http,
@@ -620,7 +613,13 @@ def test_no_failure_of_the_client_shows_the_path_or_the_query(name: str, server:
 
 
 #: The failures an action can try again: the connection, never the request or the answer.
-CONNECTION_FAILURES = {"no address", "no connection", "TLS without answer", "TLS cut"}
+CONNECTION_FAILURES = {
+    "no address",
+    "no connection",
+    "TLS without answer",
+    "TLS cut",
+    "download cut",
+}
 
 
 @pytest.mark.parametrize("name", FAILURES)

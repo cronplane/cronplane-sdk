@@ -26,7 +26,7 @@ from ._errors import (
     StreamError,
     VersionError,
 )
-from ._http import Egress, HttpClient, Response, is_public
+from ._http import Download, Egress, HttpClient, Response, SavedFile, is_public
 from ._json import JsonValue
 from ._mapping import DocumentMapping
 from ._mapping_tree import (
@@ -62,6 +62,7 @@ __all__ = [
     "DocumentFile",
     "DocumentMapping",
     "DocumentMappingError",
+    "Download",
     "Egress",
     "EgressError",
     "HttpClient",
@@ -89,6 +90,7 @@ __all__ = [
     "Resolution",
     "ResolutionError",
     "Response",
+    "SavedFile",
     "Scalar",
     "SchemaError",
     "SecretError",
