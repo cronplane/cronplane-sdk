@@ -27,6 +27,14 @@ class HttpAuth(StrEnum):
     BASIC = "basic"
     HEADER = "header"
 
+    @classmethod
+    def parse(cls, value: str) -> HttpAuth:
+        try:
+            return cls(value)
+        except ValueError:
+            known = ", ".join(mode.value for mode in cls)
+            raise InputError(f"auth: {value}: one of {known}") from None
+
 
 @dataclass(frozen=True)
 class HttpCredential:
@@ -40,7 +48,7 @@ def http_credential(inputs: Inputs, secrets: Mapping[str, str]) -> HttpCredentia
     """The credential `auth` asks for; `secrets` holds the secrets given to the step.
 
     Pass the names of its headers as the `credentials` of the request, and mask its values."""
-    mode = HttpAuth(inputs.string("auth"))
+    mode = HttpAuth.parse(inputs.string("auth"))
     if mode != HttpAuth.HEADER and inputs.has("auth_header"):
         raise InputError(f"auth_header: used with auth: header only, not auth: {mode}")
     if mode == HttpAuth.BEARER:

@@ -19,7 +19,7 @@ import {
   Response,
 } from "../src/index.ts";
 import { followRedirect, isConnectionFailure, lookupOf } from "../src/http.ts";
-import { rejects, resolver, Server, toLocal } from "./helpers.ts";
+import { directory, rejects, resolver, Server, toLocal } from "./helpers.ts";
 
 /** Bun 1.2 and 1.3 give a few failures the code of another: the README says which. */
 const OLDER_BUN = Bun.semver.order(Bun.version, "1.4.0") < 0;
@@ -312,6 +312,52 @@ describe("redirects", () => {
     const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
     const error = await failure(() => followRedirect(request, `http://other.test${SECRET_PATH}`, 302));
     expect(error).toBe("https://api.test: redirected to http://other.test, from https to http");
+  });
+
+  test.each([
+    ["same origin", "http://a.test/end", true],
+    ["same port, written", "http://a.test:80/end", true],
+    ["host", "http://b.test/end", false],
+    ["port", "http://a.test:81/end", false],
+    ["scheme", "https://a.test/end", false],
+  ])("a header named as a credential goes to the same origin only: %s", (_name, to, kept) => {
+    const headers = { "PRIVATE-TOKEN": "s3cr3t", accept: "*/*" };
+    const request = { method: "GET", url: "http://a.test/start", headers, body: undefined, credentials: new Set(["private-token"]) };
+    expect(followRedirect(request, to, 302).headers).toEqual(kept ? headers : { accept: "*/*" });
+  });
+
+  test.each(["request", "download"])("a credential dropped by a redirect does not come back: %s", async (kind) => {
+    const server = await Server.start();
+    const port = String(server.port);
+    server.routes.set("/1", [302, { location: "/2" }, ""]);
+    server.routes.set("/2", [302, { location: `http://b.test:${port}/3` }, ""]);
+    server.routes.set("/3", [302, { location: `http://a.test:${port}/4` }, ""]);
+    server.routes.set("/4", [200, {}, "done"]);
+    const client = new HttpClient(Egress.Any, { resolve: resolver({ "a.test": ["127.0.0.1"], "b.test": ["127.0.0.1"] }) });
+    const url = `http://a.test:${port}/1`;
+    const named = { headers: { "X-Key": "s3cr3t" }, credentials: ["X-Key"] };
+    await (kind === "request"
+      ? client.request("GET", url, named)
+      : client.download(url, join(directory(), "f"), { maxSize: 10, ...named }));
+    expect(server.seen.map(({ headers }) => headers["x-key"])).toEqual(["s3cr3t", "s3cr3t", undefined, undefined]);
+    await server.stop();
+  });
+
+  test.each([
+    ["POST", 301, "GET"],
+    ["POST", 302, "GET"],
+    ["POST", 303, "GET"],
+    ["POST", 307, "POST"],
+    ["POST", 308, "POST"],
+    ["PUT", 302, "PUT"],
+    ["PUT", 303, "GET"],
+  ])("a %s redirected by %p becomes a %s", (method, status, then) => {
+    const headers = { "Content-Type": "application/json", "Content-Length": "2", accept: "*/*" };
+    const request = { method, url: "http://a.test/", headers, body: new TextEncoder().encode("{}") };
+    const followed = followRedirect(request, "/end", status);
+    const kept = then !== "GET";
+    expect([followed.method, followed.body]).toEqual([then, kept ? request.body : undefined]);
+    expect(followed.headers).toEqual(kept ? headers : { accept: "*/*" });
   });
 
   test("a head redirected by 303 stays a head", () => {

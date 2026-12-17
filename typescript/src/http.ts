@@ -118,12 +118,22 @@ export interface Request {
   readonly url: string;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: Uint8Array | undefined;
+  /** The headers that carry a credential beside the standard ones, in lower case. */
+  readonly credentials?: ReadonlySet<string>;
 }
 
-export interface DownloadOptions {
+export interface RequestOptions {
+  readonly headers?: Readonly<Record<string, string>>;
+  /**
+   * The names of the headers that carry a credential: a redirect to another origin drops
+   * them, as it drops `Authorization` and `Cookie`.
+   */
+  readonly credentials?: readonly string[];
+}
+
+export interface DownloadOptions extends RequestOptions {
   /** In bytes: a longer file is an error. */
   readonly maxSize: number;
-  readonly headers?: Readonly<Record<string, string>>;
   /** Also computes the SHA-512. */
   readonly sha512?: boolean;
 }
@@ -222,16 +232,16 @@ export class HttpClient {
   async request(
     method: string,
     url: string,
-    options: { readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array } = {},
+    options: RequestOptions & { readonly body?: Uint8Array } = {},
   ): Promise<Response> {
-    const first: Request = { method: method.toUpperCase(), url, headers: { ...options.headers }, body: options.body };
+    const first = requestOf(method.toUpperCase(), url, options, options.body);
     const { answer, received, at } = await this.follow(first, (target) => this.reader(target));
     return new Response(answer.statusCode ?? 0, headersOf(answer.headers), received, at);
   }
 
   /** Writes the body of a status 200 to `to`, as it arrives. */
   async download(url: string, to: string, options: DownloadOptions): Promise<Download> {
-    const first = { method: "GET", url, headers: { ...options.headers }, body: undefined };
+    const first = requestOf("GET", url, options, undefined);
     const { answer, received: saved, at } = await this.follow(first, (target, answer) => saver(target, answer, to, options));
     return { status: answer.statusCode ?? 0, headers: headersOf(answer.headers), url: at, saved };
   }
@@ -293,16 +303,18 @@ export class HttpClient {
       // A timer of this client: not every Bun version gives the `timeout` of node:http.
       let silence: ReturnType<typeof setTimeout> | undefined;
       let receiver: Receiver<B> | undefined;
+      let failed = false;
       const fail = (e: unknown): void => {
+        failed = true;
         clearTimeout(silence);
         receiver?.abandon();
         if (e instanceof ActionError) {
           reject(e);
           return;
         }
-        const failed = isConnectionFailure(e) ? HttpConnectionError : HttpError;
+        const Failure = isConnectionFailure(e) ? HttpConnectionError : HttpError;
         const cause = withoutTarget(e, target);
-        reject(new failed(`${request.method} ${target.origin}: ${cause.message}`, { cause }));
+        reject(new Failure(`${request.method} ${target.origin}: ${cause.message}`, { cause }));
       };
       const heard = (): void => {
         clearTimeout(silence);
@@ -340,8 +352,11 @@ export class HttpClient {
             return;
           }
           receiver = taking;
-          /** Runs a step of the receiver; its error ends the answer. */
+          /** Runs a step of the receiver; its error ends the answer. Bun still gives `end` after it. */
           const step = (run: () => void): void => {
+            if (failed) {
+              return;
+            }
             try {
               run();
             } catch (e) {
@@ -351,8 +366,10 @@ export class HttpClient {
           };
           heard();
           answer.on("data", (chunk: Uint8Array) => {
-            heard();
-            step(() => { taking.take(chunk); });
+            step(() => {
+              heard();
+              taking.take(chunk);
+            });
           });
           answer.on("error", fail);
           answer.on("end", () => {
@@ -366,6 +383,11 @@ export class HttpClient {
       heard();
     });
   }
+}
+
+function requestOf(method: string, url: string, options: RequestOptions, body: Uint8Array | undefined): Request {
+  const credentials = new Set(options.credentials?.map((name) => name.toLowerCase()));
+  return { method, url, headers: { ...options.headers }, body, credentials };
 }
 
 /** Writes a body to `to` as it arrives. */
@@ -490,6 +512,7 @@ export function followRedirect(current: Request, location: string, status: numbe
   if (before.protocol === "https:" && target.protocol !== "https:") {
     throw new HttpError(`${before.origin}: redirected to ${target.origin}, from https to http`);
   }
+  const { credentials = new Set<string>() } = current;
   let { method, body } = current;
   let headers = Object.entries(current.headers);
   if (status === SEE_OTHER || (MOVED.has(status) && method === "POST")) {
@@ -498,7 +521,7 @@ export function followRedirect(current: Request, location: string, status: numbe
     headers = headers.filter(([name]) => !["content-type", "content-length"].includes(name.toLowerCase()));
   }
   if (before.origin !== target.origin) {
-    headers = headers.filter(([name]) => !CREDENTIALS.has(name.toLowerCase()));
+    headers = headers.filter(([name]) => !CREDENTIALS.has(name.toLowerCase()) && !credentials.has(name.toLowerCase()));
   }
-  return { method, url: target.href, headers: Object.fromEntries(headers), body };
+  return { method, url: target.href, headers: Object.fromEntries(headers), body, credentials };
 }

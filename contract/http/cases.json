@@ -39,6 +39,12 @@
       "asked": "https://a.test?q=x"
     },
     {
+      "name": "a url that ends its path with ?",
+      "url": "https://a.test/f?",
+      "query": {"q": "x"},
+      "asked": "https://a.test/f?q=x"
+    },
+    {
       "name": "a boolean as YAML writes it",
       "url": "https://a.test/f",
       "query": {"raw": false},
@@ -95,6 +101,13 @@
       "secrets": {"TOKEN": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"},
       "headers": {"Authorization": "Bearer  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"},
       "to_mask": []
+    },
+    {
+      "name": "an unknown auth",
+      "inputs": {"auth": "digest"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth: digest: one of none, bearer, basic, header",
+      "of": "input"
     },
     {
       "name": "bearer without its secret",
@@ -826,6 +839,28 @@
         "unsafe": false,
         "share": 1,
         "answers": [{"status": 503, "retry_after": "soon"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [1],
+        "status": 200
+      },
+      {
+        "name": "spaces around Retry-After",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": " 7 "}, {"status": 200}],
+        "attempts": 2,
+        "waits": [7],
+        "status": 200
+      },
+      {
+        "name": "a unit is no Retry-After",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "7s"}, {"status": 200}],
         "attempts": 2,
         "waits": [1],
         "status": 200

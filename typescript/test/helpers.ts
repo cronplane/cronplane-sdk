@@ -216,16 +216,19 @@ export function ok(length: number): string {
 
 /**
  * Runs `use` with the URL of a server that answers each request with `answer`, then closes
- * the connection; `silent`, it keeps it open and says nothing more.
+ * the connection; `silent`, it keeps it open and says nothing more. `closed` resolves
+ * once a connection is closed.
  */
 export async function answering<T>(
   answer: string | Uint8Array,
-  use: (url: string) => Promise<T>,
+  use: (url: string, closed: Promise<void>) => Promise<T>,
   options: { readonly silent?: boolean } = {},
 ): Promise<T> {
   const sockets = new Set<Socket>();
+  const closing = Promise.withResolvers<undefined>();
   const server = createTcpServer((socket) => {
     sockets.add(socket);
+    socket.on("close", () => { closing.resolve(undefined); });
     socket.on("error", () => undefined);
     socket.once("data", () => {
       if (options.silent === true) {
@@ -239,7 +242,7 @@ export async function answering<T>(
   const address = server.address();
   const port = typeof address === "object" && address !== null ? address.port : 0;
   try {
-    return await use(`http://127.0.0.1:${String(port)}/`);
+    return await use(`http://127.0.0.1:${String(port)}/`, closing.promise);
   } finally {
     for (const socket of sockets) {
       socket.destroy();

@@ -1,7 +1,7 @@
 /** A response written to a file as it arrives. */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
@@ -125,6 +125,7 @@ test("a download the disk refuses is no failure of the connection", async () => 
     expect(failure).toBeInstanceOf(ActionError);
     expect(failure).not.toBeInstanceOf(HttpError);
     expect(String(failure)).toStartWith(`ActionError: ${to}: cannot be written: `);
+    expect(failure).toHaveProperty("cause.code");
   }
   expect(files()).toEqual(["folder"]);
 });
@@ -159,3 +160,58 @@ test("no failure of a download shows the path or the query", async () => {
     });
   }
 });
+
+test("a download closes its file, whole or not", async () => {
+  const open = (): number => readdirSync("/proc/self/fd").filter((fd) => linkOf(fd).startsWith(folder)).length;
+  server.routes.set("/abc", [200, {}, "abc"]);
+  await client.download(server.url("/abc"), file(), { maxSize: 3 });
+  // No length announced: the file is open when its size goes over.
+  await answering("HTTP/1.1 200 OK\r\n\r\nabc", (url) => rejects(client.download(url, file(), { maxSize: 2 }), HttpError));
+  expect(open()).toBe(0);
+});
+
+/** Answers after which the server keeps the connection open, for a download of 5 bytes at most. */
+const KEPT_OPEN: [string, string][] = [
+  ["left unread", "HTTP/1.1 404 Not Found\r\nContent-Length: 10\r\n\r\nabc"],
+  ["announced over the maximum", ok(10)],
+  ["over the maximum", "HTTP/1.1 200 OK\r\n\r\n0123456789"],
+  ["silent", `${ok(5)}abc`],
+];
+
+test.each(KEPT_OPEN)("a download ends its connection: %s", async (_name, answer) => {
+  const quick = new HttpClient(Egress.Any, { timeout: 200 });
+  await answering(
+    answer,
+    async (url, closed) => {
+      await quick.download(url, file(), { maxSize: 5 }).catch(() => undefined);
+      await closed;
+    },
+    { silent: true },
+  );
+});
+
+test.each([["whole", `${ok(3)}abc`], ...KEPT_OPEN.slice(0, 3)])("a step ends with its download: %s", async (_name, answer) => {
+  const script = `
+    import { Egress, HttpClient } from ${JSON.stringify(join(import.meta.dir, "../src/index.ts"))};
+    const [url, to] = process.argv.slice(-2);
+    await new HttpClient(Egress.Any, { timeout: 60_000 }).download(url, to, { maxSize: 5 }).catch(() => undefined);
+  `;
+  await answering(
+    answer,
+    async (url) => {
+      // Killed after 3 s: a timer left behind would keep it alive.
+      const step = Bun.spawn([process.execPath, "-e", script, url, file()], { timeout: 3000, stderr: "inherit" });
+      expect(await step.exited).toBe(0);
+    },
+    { silent: true },
+  );
+});
+
+/** The file an open descriptor of this process leads to. */
+function linkOf(fd: string): string {
+  try {
+    return readlinkSync(`/proc/self/fd/${fd}`);
+  } catch {
+    return "";
+  }
+}
