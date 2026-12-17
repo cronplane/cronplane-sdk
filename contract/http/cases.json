@@ -1,0 +1,907 @@
+{
+  "version": 1,
+  "url": [
+    {"name": "without parameters", "url": "https://a.test/f", "query": {}, "asked": "https://a.test/f"},
+    {
+      "name": "two, in their order",
+      "url": "https://a.test/f",
+      "query": {"day": "2026-12-17", "n": 1},
+      "asked": "https://a.test/f?day=2026-12-17&n=1"
+    },
+    {
+      "name": "after those of the url, never in their place",
+      "url": "https://a.test/f?v=1&q=x",
+      "query": {"q": "y"},
+      "asked": "https://a.test/f?v=1&q=x&q=y"
+    },
+    {
+      "name": "encoded, a space as %20",
+      "url": "https://a.test/f",
+      "query": {"q": "a b&c=é+/?#"},
+      "asked": "https://a.test/f?q=a%20b%26c%3D%C3%A9%2B%2F%3F%23"
+    },
+    {
+      "name": "every reserved mark encoded",
+      "url": "https://a.test/f",
+      "query": {"f[a]": "!'()*~-_."},
+      "asked": "https://a.test/f?f%5Ba%5D=%21%27%28%29%2A~-_."
+    },
+    {
+      "name": "before the fragment",
+      "url": "https://a.test/f?v=1#top",
+      "query": {"q": "x"},
+      "asked": "https://a.test/f?v=1&q=x#top"
+    },
+    {
+      "name": "a url without a path",
+      "url": "https://a.test",
+      "query": {"q": "x"},
+      "asked": "https://a.test?q=x"
+    },
+    {
+      "name": "a boolean as YAML writes it",
+      "url": "https://a.test/f",
+      "query": {"raw": false},
+      "asked": "https://a.test/f?raw=false"
+    }
+  ],
+  "headers": {
+    "sent": [
+      {
+        "name": "as they are",
+        "headers": {"Accept": "text/csv", "X-Order": "AbC"},
+        "sent": {"Accept": "text/csv", "X-Order": "AbC"}
+      },
+      {
+        "name": "a number and a boolean as texts",
+        "headers": {"X-Page": 2, "X-Dry-Run": true},
+        "sent": {"X-Page": "2", "X-Dry-Run": "true"}
+      }
+    ],
+    "set_elsewhere": {
+      "host": "the url sets it",
+      "authorization": "use auth and the secret TOKEN",
+      "content-type": "the body sets it",
+      "cookie": "a cookie is a credential: use auth: header with the secret TOKEN",
+      "proxy-authorization": "the step goes through no proxy",
+      "content-length": "the client frames the request",
+      "transfer-encoding": "the client frames the request",
+      "connection": "the client frames the request",
+      "upgrade": "the client frames the request",
+      "te": "the client frames the request",
+      "trailer": "the client frames the request",
+      "expect": "the client frames the request",
+      "keep-alive": "the client frames the request"
+    }
+  },
+  "credential": [
+    {
+      "name": "none: no header",
+      "inputs": {"auth": "none"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "headers": {},
+      "to_mask": []
+    },
+    {
+      "name": "bearer",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "headers": {"Authorization": "Bearer t0k3n"},
+      "to_mask": []
+    },
+    {
+      "name": "bearer keeps every printable character",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"},
+      "headers": {"Authorization": "Bearer  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"},
+      "to_mask": []
+    },
+    {
+      "name": "bearer without its secret",
+      "inputs": {"auth": "bearer"},
+      "secrets": {},
+      "error": "auth: bearer needs the secret TOKEN",
+      "of": "secret"
+    },
+    {
+      "name": "basic, the example of RFC 7617, its base64 form masked",
+      "inputs": {"auth": "basic"},
+      "secrets": {"USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "headers": {"Authorization": "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="},
+      "to_mask": ["QWxhZGRpbjpvcGVuIHNlc2FtZQ=="]
+    },
+    {
+      "name": "basic in UTF-8, the example of RFC 7617",
+      "inputs": {"auth": "basic"},
+      "secrets": {"USERNAME": "test", "PASSWORD": "123£"},
+      "headers": {"Authorization": "Basic dGVzdDoxMjPCow=="},
+      "to_mask": ["dGVzdDoxMjPCow=="]
+    },
+    {
+      "name": "basic without its user",
+      "inputs": {"auth": "basic"},
+      "secrets": {"PASSWORD": "p"},
+      "error": "auth: basic needs the secret USERNAME",
+      "of": "secret"
+    },
+    {
+      "name": "basic without its password",
+      "inputs": {"auth": "basic"},
+      "secrets": {"USERNAME": "u"},
+      "error": "auth: basic needs the secret PASSWORD",
+      "of": "secret"
+    },
+    {
+      "name": "a user with a colon",
+      "inputs": {"auth": "basic"},
+      "secrets": {"USERNAME": "a:b", "PASSWORD": "p"},
+      "error": "secret USERNAME: a user of auth basic has no colon",
+      "of": "secret"
+    },
+    {
+      "name": "header",
+      "inputs": {"auth": "header", "auth_header": "X-Api-Key"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "headers": {"X-Api-Key": "t0k3n"},
+      "to_mask": []
+    },
+    {
+      "name": "header may name Authorization",
+      "inputs": {"auth": "header", "auth_header": "Authorization"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "headers": {"Authorization": "t0k3n"},
+      "to_mask": []
+    },
+    {
+      "name": "header may name Cookie",
+      "inputs": {"auth": "header", "auth_header": "Cookie"},
+      "secrets": {"TOKEN": "a=1"},
+      "headers": {"Cookie": "a=1"},
+      "to_mask": []
+    },
+    {
+      "name": "header without its name",
+      "inputs": {"auth": "header"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth: header needs the input auth_header, the header that carries TOKEN",
+      "of": "input"
+    },
+    {
+      "name": "header without its secret",
+      "inputs": {"auth": "header", "auth_header": "X-Api-Key"},
+      "secrets": {},
+      "error": "auth: header needs the secret TOKEN",
+      "of": "secret"
+    },
+    {
+      "name": "auth_header with none",
+      "inputs": {"auth": "none", "auth_header": "X-Api-Key"},
+      "secrets": {"TOKEN": "t", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "auth_header: used with auth: header only, not auth: none",
+      "of": "input"
+    },
+    {
+      "name": "auth_header with bearer",
+      "inputs": {"auth": "bearer", "auth_header": "X-Api-Key"},
+      "secrets": {"TOKEN": "t", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "auth_header: used with auth: header only, not auth: bearer",
+      "of": "input"
+    },
+    {
+      "name": "auth_header with basic",
+      "inputs": {"auth": "basic", "auth_header": "X-Api-Key"},
+      "secrets": {"TOKEN": "t", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "auth_header: used with auth: header only, not auth: basic",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Host",
+      "inputs": {"auth": "header", "auth_header": "Host"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Host is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Content-Type",
+      "inputs": {"auth": "header", "auth_header": "Content-Type"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Content-Type is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Proxy-Authorization",
+      "inputs": {"auth": "header", "auth_header": "Proxy-Authorization"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Proxy-Authorization is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Content-Length",
+      "inputs": {"auth": "header", "auth_header": "Content-Length"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Content-Length is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Transfer-Encoding",
+      "inputs": {"auth": "header", "auth_header": "Transfer-Encoding"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Transfer-Encoding is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Connection",
+      "inputs": {"auth": "header", "auth_header": "Connection"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Connection is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Upgrade",
+      "inputs": {"auth": "header", "auth_header": "Upgrade"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Upgrade is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Te",
+      "inputs": {"auth": "header", "auth_header": "Te"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Te is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Trailer",
+      "inputs": {"auth": "header", "auth_header": "Trailer"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Trailer is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Expect",
+      "inputs": {"auth": "header", "auth_header": "Expect"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Expect is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "header cannot name Keep-Alive",
+      "inputs": {"auth": "header", "auth_header": "Keep-Alive"},
+      "secrets": {"TOKEN": "t0k3n"},
+      "error": "auth_header: Keep-Alive is not a header for a credential",
+      "of": "input"
+    },
+    {
+      "name": "TOKEN: a final lf is dropped",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "t0k3n\n", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "headers": {"Authorization": "Bearer t0k3n"},
+      "to_mask": []
+    },
+    {
+      "name": "TOKEN: a lf alone is empty",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "\n", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: empty",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: a final crlf is dropped",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "t0k3n\r\n", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "headers": {"Authorization": "Bearer t0k3n"},
+      "to_mask": []
+    },
+    {
+      "name": "TOKEN: a crlf alone is empty",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "\r\n", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: empty",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: empty",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: empty",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: lf refused",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "a\nb", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: cr refused",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "a\rb", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: nul refused",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "a\u0000b", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: final cr refused",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "ab\r", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "TOKEN: second final lf refused",
+      "inputs": {"auth": "bearer"},
+      "secrets": {"TOKEN": "ab\n\n", "USERNAME": "Aladdin", "PASSWORD": "open sesame"},
+      "error": "secret TOKEN: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: a final lf is dropped",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin\n", "PASSWORD": "open sesame"},
+      "headers": {"Authorization": "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="},
+      "to_mask": ["QWxhZGRpbjpvcGVuIHNlc2FtZQ=="]
+    },
+    {
+      "name": "USERNAME: a lf alone is empty",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "\n", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: empty",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: a final crlf is dropped",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin\r\n", "PASSWORD": "open sesame"},
+      "headers": {"Authorization": "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="},
+      "to_mask": ["QWxhZGRpbjpvcGVuIHNlc2FtZQ=="]
+    },
+    {
+      "name": "USERNAME: a crlf alone is empty",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "\r\n", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: empty",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: empty",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: empty",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: lf refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "a\nb", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: cr refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "a\rb", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: nul refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "a\u0000b", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: final cr refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "ab\r", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "USERNAME: second final lf refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "ab\n\n", "PASSWORD": "open sesame"},
+      "error": "secret USERNAME: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: a final lf is dropped",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "open sesame\n"},
+      "headers": {"Authorization": "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="},
+      "to_mask": ["QWxhZGRpbjpvcGVuIHNlc2FtZQ=="]
+    },
+    {
+      "name": "PASSWORD: a lf alone is empty",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "\n"},
+      "error": "secret PASSWORD: empty",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: a final crlf is dropped",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "open sesame\r\n"},
+      "headers": {"Authorization": "Basic QWxhZGRpbjpvcGVuIHNlc2FtZQ=="},
+      "to_mask": ["QWxhZGRpbjpvcGVuIHNlc2FtZQ=="]
+    },
+    {
+      "name": "PASSWORD: a crlf alone is empty",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "\r\n"},
+      "error": "secret PASSWORD: empty",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: empty",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": ""},
+      "error": "secret PASSWORD: empty",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: lf refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "a\nb"},
+      "error": "secret PASSWORD: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: cr refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "a\rb"},
+      "error": "secret PASSWORD: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: nul refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "a\u0000b"},
+      "error": "secret PASSWORD: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: final cr refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "ab\r"},
+      "error": "secret PASSWORD: a line break or NUL is not allowed in it",
+      "of": "secret"
+    },
+    {
+      "name": "PASSWORD: second final lf refused",
+      "inputs": {"auth": "basic"},
+      "secrets": {"TOKEN": "t0k3n", "USERNAME": "Aladdin", "PASSWORD": "ab\n\n"},
+      "error": "secret PASSWORD: a line break or NUL is not allowed in it",
+      "of": "secret"
+    }
+  ],
+  "retry": {
+    "now": "2026-12-09T10:00:00Z",
+    "longest_wait": 30,
+    "cases": [
+      {
+        "name": "no retry asked",
+        "method": "GET",
+        "times": 0,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 503
+      },
+      {
+        "name": "a 503 then a 200",
+        "method": "GET",
+        "times": 2,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "429 is tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 429}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "502 is tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 502}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "503 is tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "504 is tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 504}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "200 is not tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 200}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 200
+      },
+      {
+        "name": "400 is not tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 400}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 400
+      },
+      {
+        "name": "404 is not tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 404}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 404
+      },
+      {
+        "name": "500 is not tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 500}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 500
+      },
+      {
+        "name": "501 is not tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 501}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 501
+      },
+      {
+        "name": "505 is not tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 505}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 505
+      },
+      {
+        "name": "POST is sent once",
+        "method": "POST",
+        "times": 2,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 503
+      },
+      {
+        "name": "POST again when asked",
+        "method": "POST",
+        "times": 1,
+        "unsafe": true,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "PATCH is sent once",
+        "method": "PATCH",
+        "times": 2,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 503
+      },
+      {
+        "name": "PATCH again when asked",
+        "method": "PATCH",
+        "times": 1,
+        "unsafe": true,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "post is sent once",
+        "method": "post",
+        "times": 2,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "status": 503
+      },
+      {
+        "name": "post again when asked",
+        "method": "post",
+        "times": 1,
+        "unsafe": true,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "HEAD again",
+        "method": "HEAD",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "PUT again",
+        "method": "PUT",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "DELETE again",
+        "method": "DELETE",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 200}],
+        "attempts": 2,
+        "status": 200
+      },
+      {
+        "name": "the last answer is kept",
+        "method": "GET",
+        "times": 2,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503}, {"status": 502}, {"status": 504}],
+        "attempts": 3,
+        "status": 504
+      },
+      {
+        "name": "half of the doubled delay, up to 15 s",
+        "method": "GET",
+        "times": 6,
+        "unsafe": false,
+        "share": 0,
+        "answers": [
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503}
+        ],
+        "attempts": 7,
+        "waits": [0.5, 1, 2, 4, 8, 15],
+        "status": 503
+      },
+      {
+        "name": "plus a draw of the other half, up to 30 s",
+        "method": "GET",
+        "times": 6,
+        "unsafe": false,
+        "share": 1,
+        "answers": [
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503},
+          {"status": 503}
+        ],
+        "attempts": 7,
+        "waits": [1, 2, 4, 8, 16, 30],
+        "status": 503
+      },
+      {
+        "name": "a lost connection is tried again",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"lost": "lost"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [0.5],
+        "status": 200
+      },
+      {
+        "name": "the last lost connection is the error",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"lost": "lost"}, {"lost": "lost again"}],
+        "attempts": 2,
+        "error": "lost again"
+      },
+      {
+        "name": "Retry-After in seconds",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "7"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [7],
+        "status": 200
+      },
+      {
+        "name": "Retry-After as a date",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:00:07 GMT"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [7],
+        "status": 200
+      },
+      {
+        "name": "a date without a zone is GMT",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:00:07 -0000"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [7],
+        "status": 200
+      },
+      {
+        "name": "a date in the past waits nothing",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 09:59:00 GMT"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [0],
+        "status": 200
+      },
+      {
+        "name": "a word is no Retry-After",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "soon"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [1],
+        "status": 200
+      },
+      {
+        "name": "a superscript digit is no Retry-After",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "²"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [1],
+        "status": 200
+      },
+      {
+        "name": "a negative number is no Retry-After",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 1,
+        "answers": [{"status": 503, "retry_after": "-5"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [1],
+        "status": 200
+      },
+      {
+        "name": "Retry-After equal to the longest wait",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503, "retry_after": "30"}, {"status": 200}],
+        "attempts": 2,
+        "waits": [30],
+        "status": 200
+      },
+      {
+        "name": "Retry-After over the longest wait",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503, "retry_after": "31"}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "error": "the server asks to wait 31 s, over the timeout of 30 s"
+      },
+      {
+        "name": "a date over the longest wait",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:01:00 GMT"}, {"status": 200}],
+        "attempts": 1,
+        "waits": [],
+        "error": "the server asks to wait 60 s, over the timeout of 30 s"
+      },
+      {
+        "name": "Retry-After of thousands of digits",
+        "method": "GET",
+        "times": 1,
+        "unsafe": false,
+        "share": 0,
+        "answers": [
+          {
+            "status": 503,
+            "retry_after": "99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"
+          },
+          {"status": 200}
+        ],
+        "attempts": 1,
+        "waits": [],
+        "error": "the server asks to wait inf s, over the timeout of 30 s"
+      }
+    ]
+  }
+}

@@ -15,6 +15,7 @@
  */
 
 import { lookup as dnsLookup } from "node:dns/promises";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -22,6 +23,7 @@ import { isIP, type LookupFunction } from "node:net";
 
 import { isPublic } from "./address.ts";
 import { ActionError, EgressError, HttpConnectionError, HttpError } from "./errors.ts";
+import { WholeFile } from "./files.ts";
 import { type JsonValue, parse } from "./json.ts";
 import { type AllowedHosts, checkPlain } from "./network.ts";
 
@@ -118,6 +120,53 @@ export interface Request {
   readonly body: Uint8Array | undefined;
 }
 
+export interface DownloadOptions {
+  /** In bytes: a longer file is an error. */
+  readonly maxSize: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  /** Also computes the SHA-512. */
+  readonly sha512?: boolean;
+}
+
+/** A response written to a file. */
+export interface SavedFile {
+  readonly size: number;
+  /** In lower-case hexadecimal. */
+  readonly sha256: string;
+  /** Only when the download asks for it. */
+  readonly sha512: string | undefined;
+}
+
+/** The answer to a download. */
+export interface Download {
+  readonly status: number;
+  /** Names in lower case; a repeated header holds its values joined by ", ". */
+  readonly headers: ReadonlyMap<string, string>;
+  /** The URL that answered, after redirects. */
+  readonly url: string;
+  /** Undefined when the status is not 200: the body is left unread. */
+  readonly saved: SavedFile | undefined;
+}
+
+/** Where the body of an answer goes, as it arrives. */
+interface Receiver<B> {
+  take(chunk: Uint8Array): void;
+  done(): B;
+  /** The answer failed: leaves nothing behind. Called again, does nothing more. */
+  abandon(): void;
+}
+
+/** What receives the body, or what stands for a body left unread. */
+type Receive<B> = (target: URL, answer: http.IncomingMessage) => Receiver<B> | { readonly unread: B };
+
+interface Answer<B> {
+  readonly answer: http.IncomingMessage;
+  readonly received: B;
+}
+
+/** The only status whose body is the file: 202 is not ready, 206 is a part of it. */
+const OK = 200;
+
 const REDIRECTS: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 // A GET after them: 303 always, 301 and 302 after a POST (as browsers do).
 const SEE_OTHER = 303;
@@ -175,23 +224,55 @@ export class HttpClient {
     url: string,
     options: { readonly headers?: Readonly<Record<string, string>>; readonly body?: Uint8Array } = {},
   ): Promise<Response> {
-    let current: Request = { method: method.toUpperCase(), url, headers: { ...options.headers }, body: options.body };
-    // Bun checks the certificate against a Host header: the URL alone names the server.
-    if (Object.keys(current.headers).some((name) => name.toLowerCase() === "host")) {
-      throw new HttpError(`${parseTarget(url).origin}: the Host header comes from the URL`);
-    }
-    for (let hop = 0; hop <= this.maxRedirects; hop++) {
-      const response = await this.send(current);
-      const location = response.headers.get("location");
-      if (!REDIRECTS.has(response.status) || location === undefined) {
-        return response;
-      }
-      current = followRedirect(current, location, response.status);
-    }
-    throw new HttpError(`${new URL(url).origin}: more than ${String(this.maxRedirects)} redirects`);
+    const first: Request = { method: method.toUpperCase(), url, headers: { ...options.headers }, body: options.body };
+    const { answer, received, at } = await this.follow(first, (target) => this.reader(target));
+    return new Response(answer.statusCode ?? 0, headersOf(answer.headers), received, at);
   }
 
-  private async send(request: Request): Promise<Response> {
+  /** Writes the body of a status 200 to `to`, as it arrives. */
+  async download(url: string, to: string, options: DownloadOptions): Promise<Download> {
+    const first = { method: "GET", url, headers: { ...options.headers }, body: undefined };
+    const { answer, received: saved, at } = await this.follow(first, (target, answer) => saver(target, answer, to, options));
+    return { status: answer.statusCode ?? 0, headers: headersOf(answer.headers), url: at, saved };
+  }
+
+  /** The answer after redirects, what the receiver made of its body, and the URL that gave it. */
+  private async follow<B>(first: Request, receive: Receive<B>): Promise<Answer<B> & { readonly at: string }> {
+    let current = first;
+    // Bun checks the certificate against a Host header: the URL alone names the server.
+    if (Object.keys(current.headers).some((name) => name.toLowerCase() === "host")) {
+      throw new HttpError(`${parseTarget(first.url).origin}: the Host header comes from the URL`);
+    }
+    for (let hop = 0; hop <= this.maxRedirects; hop++) {
+      const { answer, received } = await this.send(current, receive);
+      const status = answer.statusCode ?? 0;
+      const { location } = answer.headers;
+      if (!REDIRECTS.has(status) || location === undefined) {
+        return { answer, received, at: current.url };
+      }
+      current = followRedirect(current, location, status);
+    }
+    throw new HttpError(`${new URL(first.url).origin}: more than ${String(this.maxRedirects)} redirects`);
+  }
+
+  /** Keeps a body of `maxBody` bytes at most. */
+  private reader(target: URL): Receiver<Uint8Array> {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    return {
+      take: (chunk) => {
+        size += chunk.length;
+        if (size > this.maxBody) {
+          throw new HttpError(`${target.origin}: the response is over ${String(this.maxBody)} bytes`);
+        }
+        chunks.push(chunk);
+      },
+      done: () => Buffer.concat(chunks),
+      abandon: () => undefined,
+    };
+  }
+
+  private async send<B>(request: Request, receive: Receive<B>): Promise<Answer<B>> {
     const target = parseTarget(request.url);
     const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
     const port = target.port === "" ? defaultPort(target) : Number(target.port);
@@ -208,12 +289,14 @@ export class HttpClient {
     }
     // The connection goes to the addresses checked: no second resolution.
     const lookup = lookupOf(host, addresses.map((address) => this.dial(address)));
-    return new Promise<Response>((resolve, reject) => {
+    return new Promise<Answer<B>>((resolve, reject) => {
       // A timer of this client: not every Bun version gives the `timeout` of node:http.
       let silence: ReturnType<typeof setTimeout> | undefined;
+      let receiver: Receiver<B> | undefined;
       const fail = (e: unknown): void => {
         clearTimeout(silence);
-        if (e instanceof HttpError) {
+        receiver?.abandon();
+        if (e instanceof ActionError) {
           reject(e);
           return;
         }
@@ -242,22 +325,39 @@ export class HttpClient {
           agent: false,
         },
         (answer) => {
-          const chunks: Uint8Array[] = [];
-          let size = 0;
+          let taking: Receiver<B> | { readonly unread: B };
+          try {
+            taking = receive(target, answer);
+          } catch (e) {
+            fail(e);
+            answer.destroy();
+            return;
+          }
+          if ("unread" in taking) {
+            clearTimeout(silence);
+            resolve({ answer, received: taking.unread });
+            answer.destroy();
+            return;
+          }
+          receiver = taking;
+          /** Runs a step of the receiver; its error ends the answer. */
+          const step = (run: () => void): void => {
+            try {
+              run();
+            } catch (e) {
+              fail(e);
+              answer.destroy();
+            }
+          };
           heard();
           answer.on("data", (chunk: Uint8Array) => {
             heard();
-            size += chunk.length;
-            if (size > this.maxBody) {
-              answer.destroy(new HttpError(`${target.origin}: the response is over ${String(this.maxBody)} bytes`));
-              return;
-            }
-            chunks.push(chunk);
+            step(() => { taking.take(chunk); });
           });
           answer.on("error", fail);
           answer.on("end", () => {
             clearTimeout(silence);
-            resolve(new Response(answer.statusCode ?? 0, headersOf(answer.headers), Buffer.concat(chunks), request.url));
+            step(() => { resolve({ answer, received: taking.done() }); });
           });
         },
       );
@@ -266,6 +366,42 @@ export class HttpClient {
       heard();
     });
   }
+}
+
+/** Writes a body to `to` as it arrives. */
+function saver(
+  target: URL,
+  answer: http.IncomingMessage,
+  to: string,
+  options: DownloadOptions,
+): Receiver<SavedFile | undefined> | { readonly unread: undefined } {
+  if (answer.statusCode !== OK) {
+    return { unread: undefined };
+  }
+  const over = new HttpError(`${target.origin}: the download is over ${String(options.maxSize)} bytes`);
+  if (Number(answer.headers["content-length"] ?? 0) > options.maxSize) {
+    throw over;
+  }
+  const file = new WholeFile(to);
+  const sha256 = createHash("sha256");
+  const sha512 = options.sha512 === true ? createHash("sha512") : undefined;
+  let size = 0;
+  return {
+    take: (chunk) => {
+      size += chunk.length;
+      if (size > options.maxSize) {
+        throw over;
+      }
+      sha256.update(chunk);
+      sha512?.update(chunk);
+      file.write(chunk);
+    },
+    done: () => {
+      file.place();
+      return { size, sha256: sha256.digest("hex"), sha512: sha512?.digest("hex") };
+    },
+    abandon: () => { file.discard(); },
+  };
 }
 
 /**

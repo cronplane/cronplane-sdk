@@ -27,7 +27,17 @@ export {
   StreamError,
   VersionError,
 } from "./errors.ts";
-export { type Address, Egress, HttpClient, type HttpOptions, type Resolve, Response } from "./http.ts";
+export {
+  type Address,
+  type Download,
+  type DownloadOptions,
+  Egress,
+  HttpClient,
+  type HttpOptions,
+  type Resolve,
+  Response,
+  type SavedFile,
+} from "./http.ts";
 export type { JsonValue } from "./json.ts";
 export { DocumentMapping, type MappingContext } from "./mapping.ts";
 export {

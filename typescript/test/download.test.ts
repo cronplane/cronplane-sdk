@@ -1,0 +1,161 @@
+/** A response written to a file as it arrives. */
+
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
+
+import { ActionError, AllowedHosts, Egress, EgressError, HttpClient, HttpConnectionError, HttpError } from "../src/index.ts";
+import { answering, directory, ok, rejects, Server } from "./helpers.ts";
+
+// FIPS 180-2, appendices B.1 and C.1.
+const ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+const ABC_SHA512 =
+  "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a" +
+  "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+
+let server: Server;
+let folder: string;
+beforeEach(async () => {
+  server = await Server.start();
+  folder = directory();
+});
+afterEach(() => server.stop());
+
+const client = new HttpClient(Egress.Any);
+const file = (name = "f"): string => join(folder, name);
+/** Every file of the folder, temporary ones included. */
+const files = (): string[] => readdirSync(folder).sort();
+
+test("a response is written to the file byte for byte", async () => {
+  server.routes.set("/data.csv", [200, {}, "a,b\n1,2\n"]);
+  await client.download(server.url("/data.csv"), file(), { maxSize: 100 });
+  expect(readFileSync(file(), "utf8")).toBe("a,b\n1,2\n");
+});
+
+test("a download tells its status, headers, URL, size and SHA-256", async () => {
+  server.routes.set("/start", [302, { location: "/data.csv" }, ""]);
+  server.routes.set("/data.csv", [200, { "x-id": "7" }, "abc"]);
+  const done = await client.download(server.url("/start"), file(), { maxSize: 100 });
+  expect([done.status, done.headers.get("x-id"), done.url]).toEqual([200, "7", server.url("/data.csv")]);
+  expect(done.saved).toEqual({ size: 3, sha256: ABC_SHA256, sha512: undefined });
+});
+
+test("a download gives its SHA-512 when asked", async () => {
+  server.routes.set("/abc", [200, {}, "abc"]);
+  const done = await client.download(server.url("/abc"), file(), { maxSize: 100, sha512: true });
+  expect(done.saved).toEqual({ size: 3, sha256: ABC_SHA256, sha512: ABC_SHA512 });
+});
+
+test("a download is on the disk as it arrives, not held until its end", async () => {
+  const sent = 1 << 20;
+  const start = Buffer.concat([Buffer.from(ok(2 * sent)), Buffer.alloc(sent)]);
+  const quick = new HttpClient(Egress.Any, { timeout: 500 });
+  await answering(
+    start,
+    async (url) => {
+      const downloaded = quick.download(url, file(), { maxSize: 2 * sent });
+      const seen = (async () => {
+        for (;;) {
+          const part = files()[0];
+          if (part !== undefined && statSync(file(part)).size === sent) return part;
+          await Bun.sleep(1);
+        }
+      })();
+      expect(await Promise.race([seen, downloaded])).toStartWith(".");
+      await rejects(downloaded, HttpConnectionError);
+    },
+    { silent: true },
+  );
+  expect(files()).toEqual([]);
+});
+
+test("a download takes its maximum size and not a byte more", async () => {
+  // No length announced: only the bytes tell the size.
+  const head = "HTTP/1.1 200 OK\r\n\r\n";
+  await answering(`${head}0123456789`, (url) => client.download(url, file("most"), { maxSize: 10 }));
+  await answering(`${head}0123456789A`, async (url) => {
+    const over = client.download(url, file("over"), { maxSize: 10 });
+    await rejects(over, new HttpError(`${new URL(url).origin}: the download is over 10 bytes`));
+  });
+  expect(files()).toEqual(["most"]);
+  expect(readFileSync(file("most"), "utf8")).toBe("0123456789");
+});
+
+test("a download announced over its maximum size fails before its body", async () => {
+  // The server sends no body and keeps the connection open: reading it would time out.
+  const quick = new HttpClient(Egress.Any, { timeout: 500 });
+  await answering(
+    ok(11),
+    (url) => rejects(quick.download(url, file(), { maxSize: 10 }), /the download is over 10 bytes/),
+    { silent: true },
+  );
+  expect(files()).toEqual([]);
+});
+
+test.each([202, 206, 404])("an answer %p gives its status and headers without a file", async (status) => {
+  server.routes.set("/f", [status, { "retry-after": "3" }, "not the file"]);
+  const done = await client.download(server.url("/f"), file(), { maxSize: 100 });
+  expect([done.status, done.headers.get("retry-after"), done.saved]).toEqual([status, "3", undefined]);
+  expect(files()).toEqual([]);
+});
+
+test("the body of another answer is left unread", async () => {
+  // The server never ends its body: reading it would time out.
+  const quick = new HttpClient(Egress.Any, { timeout: 500 });
+  const head = "HTTP/1.1 404 Not Found\r\nContent-Length: 10\r\n\r\nabc";
+  const done = await answering(head, (url) => quick.download(url, file(), { maxSize: 5 }), { silent: true });
+  expect(done.status).toBe(404);
+});
+
+test("a file already there is replaced by a whole download only", async () => {
+  writeFileSync(file(), "before");
+  await answering(`${ok(10)}abc`, (url) => rejects(client.download(url, file(), { maxSize: 10 }), HttpConnectionError));
+  expect([readFileSync(file(), "utf8"), files()]).toEqual(["before", ["f"]]);
+  server.routes.set("/abc", [200, {}, "abc"]);
+  await client.download(server.url("/abc"), file(), { maxSize: 10 });
+  expect([readFileSync(file(), "utf8"), files()]).toEqual(["abc", ["f"]]);
+});
+
+test("a download the disk refuses is no failure of the connection", async () => {
+  server.routes.set("/f", [200, {}, "abc"]);
+  mkdirSync(file("folder"));
+  for (const to of [file("none/f"), file("folder")]) {
+    const failure = await client.download(server.url("/f"), to, { maxSize: 10 }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(ActionError);
+    expect(failure).not.toBeInstanceOf(HttpError);
+    expect(String(failure)).toStartWith(`ActionError: ${to}: cannot be written: `);
+  }
+  expect(files()).toEqual(["folder"]);
+});
+
+test("an empty body is an empty file", async () => {
+  server.routes.set("/empty", [200, {}, ""]);
+  const done = await client.download(server.url("/empty"), file(), { maxSize: 100 });
+  expect([done.saved?.size, readFileSync(file()).length]).toEqual([0, 0]);
+});
+
+test("a compressed body is written as received", async () => {
+  // Servers announce gzip for a .tar.gz: decompressed, it would not match its checksum.
+  const packed = gzipSync("abc");
+  const head = `HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: ${String(packed.length)}\r\n\r\n`;
+  await answering(Buffer.concat([Buffer.from(head), packed]), (url) => client.download(url, file(), { maxSize: 100 }));
+  expect(readFileSync(file())).toEqual(packed);
+});
+
+test("a download redirected out of the allowed hosts is refused", async () => {
+  server.routes.set("/start", [302, { location: `http://localhost:${String(server.port)}/f` }, ""]);
+  const bound = new HttpClient(Egress.Any, { allowed: AllowedHosts.parse("127.0.0.1") });
+  await rejects(bound.download(server.url("/start"), file(), { maxSize: 100 }), EgressError);
+  expect(server.seen.map((seen) => seen.path)).toEqual(["/start"]);
+});
+
+test("no failure of a download shows the path or the query", async () => {
+  for (const answer of ["HTTP/1.1 200 OK\r\n\r\n0123456789A", ok(11), `${ok(10)}abc`]) {
+    await answering(answer, async (url) => {
+      const failure = await client.download(`${url}s3cr3t?sig=s3cr3t`, file(), { maxSize: 10 }).catch((e: unknown) => e);
+      expect(failure).toBeInstanceOf(HttpError);
+      expect(String(failure)).not.toContain("s3cr3t");
+    });
+  }
+});

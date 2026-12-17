@@ -6,6 +6,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server as NodeServer } from "node:http";
+import { createServer as createTcpServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -206,4 +207,43 @@ export async function rejects(promise: Promise<unknown>, expected: RegExp | Erro
       throw failure;
     }
   }).toThrow(expected);
+}
+
+/** The head of an answer for `answering`, with the length of its body. */
+export function ok(length: number): string {
+  return `HTTP/1.1 200 OK\r\nContent-Length: ${String(length)}\r\n\r\n`;
+}
+
+/**
+ * Runs `use` with the URL of a server that answers each request with `answer`, then closes
+ * the connection; `silent`, it keeps it open and says nothing more.
+ */
+export async function answering<T>(
+  answer: string | Uint8Array,
+  use: (url: string) => Promise<T>,
+  options: { readonly silent?: boolean } = {},
+): Promise<T> {
+  const sockets = new Set<Socket>();
+  const server = createTcpServer((socket) => {
+    sockets.add(socket);
+    socket.on("error", () => undefined);
+    socket.once("data", () => {
+      if (options.silent === true) {
+        socket.write(answer);
+      } else {
+        socket.end(answer);
+      }
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  try {
+    return await use(`http://127.0.0.1:${String(port)}/`);
+  } finally {
+    for (const socket of sockets) {
+      socket.destroy();
+    }
+    server.close();
+  }
 }

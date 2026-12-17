@@ -130,3 +130,18 @@ The rules:
 - The version a library needs is the latest of `since` among the parts it implements: its tests check it.
 - A part added to the contract enters `since` with the minor of Cronplane that brings it.
 
+
+## `http/cases.json`: the request of an action, from the inputs of its step
+
+An action that sends an HTTP request declares the inputs `url`, `query`, `headers`, `auth`, `auth_header`, `retries` and `timeout`, and the secrets `TOKEN`, `USERNAME` and `PASSWORD`. The libraries read them the same way.
+
+| Field | Content |
+|---|---|
+| `version` | The version of this file: 1. |
+| `url` | A `url` and a `query`, with the URL `asked`. |
+| `headers.sent` | Headers of a step, with those `sent`. |
+| `headers.set_elsewhere` | The headers a step does not set in `headers`, whatever their case, each with the reason its error gives. |
+| `credential` | Inputs and secrets, with the `headers` that carry the credential and the values `to_mask`, or the `error`, `of` an input or a secret. |
+| `retry` | The `answers` a server gives in turn: a status, or a connection `lost`. Then the number of `attempts`, the `waits` between them, and the last `status` or the `error`. |
+
+In `retry`, times are in seconds, the clock stands at `now`, and `share` is the part of each random draw: 0 for the shortest wait, 1 for the longest.
