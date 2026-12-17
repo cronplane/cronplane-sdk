@@ -29,6 +29,7 @@ from ._errors import (
 from ._http import Download, Egress, HttpClient, Response, SavedFile, is_public
 from ._http_auth import HttpAuth, HttpCredential, clean_secret, http_credential
 from ._http_inputs import http_headers, http_url
+from ._http_retry import HttpAttempts, HttpClock, HttpRetries
 from ._json import JsonValue
 from ._mapping import DocumentMapping
 from ._mapping_tree import (
@@ -67,11 +68,14 @@ __all__ = [
     "Download",
     "Egress",
     "EgressError",
+    "HttpAttempts",
     "HttpAuth",
     "HttpClient",
+    "HttpClock",
     "HttpConnectionError",
     "HttpCredential",
     "HttpError",
+    "HttpRetries",
     "InputError",
     "Inputs",
     "JsonValue",

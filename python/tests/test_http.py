@@ -164,6 +164,33 @@ def test_a_post_redirected_by_303_becomes_a_get_without_body(server: Server) -> 
     assert [(s.method, s.body) for s in server.seen] == [("POST", b'{"a": 1}'), ("GET", b"")]
 
 
+@pytest.mark.parametrize(
+    ("method", "status", "then", "body"),
+    [
+        ("POST", 301, "GET", None),
+        ("POST", 302, "GET", None),
+        ("POST", 303, "GET", None),
+        ("POST", 307, "POST", b"{}"),
+        ("POST", 308, "POST", b"{}"),
+        ("PUT", 302, "PUT", b"{}"),
+        ("PUT", 303, "GET", None),
+    ],
+)
+def test_a_redirect_keeps_the_body_or_becomes_a_get(
+    method: str, status: int, then: str, body: bytes | None
+) -> None:
+    sent = {"Content-Type": "application/json", "Content-Length": "2", "accept": "*/*"}
+    request = Request(method, "http://a.test/", sent, b"{}")
+    followed = follow_redirect(request, "/end", status)
+    assert (followed.method, followed.body) == (then, body)
+    assert followed.headers == (sent if body else {"accept": "*/*"})
+
+
+def test_a_repeated_header_holds_its_values_joined() -> None:
+    with answering(b"HTTP/1.1 200 OK\r\nVia: a\r\nVia: b\r\nContent-Length: 0\r\n\r\n") as url:
+        assert HttpClient(Egress.ANY).get(url).headers["via"] == "a, b"
+
+
 def test_redirects_are_limited(server: Server) -> None:
     server.routes["/loop"] = (302, {"location": "/loop"}, b"")
     with pytest.raises(HttpError, match="more than 2 redirects"):
@@ -724,3 +751,20 @@ def test_a_credential_dropped_by_a_redirect_does_not_come_back(
     else:
         client.request("GET", url, headers=sent, credentials=named)
     assert ["X-Key" in seen.headers for seen in server.seen] == [True, True, False, False]
+
+
+def test_a_json_body_is_sent_in_utf_8_with_its_type(server: Server) -> None:
+    server.routes["/"] = (200, {}, b"")
+    client = HttpClient(Egress.ANY)
+    client.post_json(server.url(""), {"name": "café"}, headers={"x-id": "7"})
+    seen = server.seen[0]
+    assert (seen.method, seen.path, seen.body) == ("POST", "/", '{"name": "café"}'.encode())
+    assert (seen.headers["content-type"], seen.headers["x-id"]) == ("application/json", "7")
+    with pytest.raises(ValueError, match="not JSON compliant"):
+        client.post_json(server.url("/"), float("nan"))
+
+
+def test_a_location_without_a_redirect_is_not_followed(server: Server) -> None:
+    server.routes["/made"] = (201, {"location": "/item"}, b"made")
+    assert HttpClient(Egress.ANY).get(server.url("/made")).text() == "made"
+    assert len(server.seen) == 1

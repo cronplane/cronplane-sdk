@@ -63,11 +63,12 @@ def test_a_download_over_the_limit_of_a_response_is_not_held_in_memory(tmp_path:
     with answering(OK % size + bytes(size)) as url:
         tracemalloc.start()
         try:
-            HttpClient(Egress.ANY).download(url, tmp_path / "f", max_size=size)
+            done = HttpClient(Egress.ANY).download(url, tmp_path / "f", max_size=size)
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
-    assert (tmp_path / "f").stat().st_size == size
+    assert done.saved is not None
+    assert (done.saved.size, (tmp_path / "f").stat().st_size) == (size, size)
     assert peak < 2 << 20, f"{peak} bytes held at once"
 
 
@@ -195,3 +196,11 @@ def test_a_download_redirected_out_of_the_allowed_hosts_is_refused(
     with pytest.raises(EgressError, match="localhost"):
         client.download(server.url("/start"), tmp_path / "f", max_size=100)
     assert [seen.path for seen in server.seen] == ["/start"]
+
+
+def test_the_maximum_size_counts_every_block_read(tmp_path: Path) -> None:
+    with (
+        answering(b"HTTP/1.1 200 OK\r\n\r\n" + bytes(200_000)) as url,
+        pytest.raises(HttpError, match="the download is over 150000 bytes"),
+    ):
+        HttpClient(Egress.ANY).download(url, tmp_path / "f", max_size=150_000)
