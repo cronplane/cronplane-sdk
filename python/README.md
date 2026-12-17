@@ -26,7 +26,7 @@ action.outputs.set("count", len(hosts))
 | `action.secret(name)` | A secret: its variable, or its file (`delivery: file`). Cronplane masks it. |
 | `action.mask(value)` | Hides a value the step gets while it runs (a token, a password it makes) in its log, error and output (`$CRONPLANE_MASK`). Call it before the value can be printed. Values shorter than 3 characters and encoded forms (base64, URL) are not masked. |
 | `action.needed()`, `action.trigger()` | The outputs of the steps it needs; what started the run (`needs_trigger: true`). |
-| `action.http` | An HTTP/1.1 client: `get`, `post`, `post_json`, `request`. |
+| `action.http` | An HTTP/1.1 client: `get`, `post`, `post_json`, `request`, and `download` to write a response to a file. |
 | `action.smtp` | An SMTP client: `send` one message, text and optional HTML. |
 | `action.streams.writer(stream, schema, …)`, `.reader(name)` | The streams of records the action produces and consumes (`streams:` of `action.yaml`). |
 | `action.state` | Where the step starts again at its next run (`state: true`): `get`, `set`, `stream`, `set_stream`. |
@@ -85,7 +85,7 @@ Code that opens its own connections is not limited by the list: the isolations o
 On a worker started with `--egress public` (a machine that runs the steps of several customers), steps get `CRONPLANE_EGRESS=public`. Then `action.http` refuses, with `EgressError`, every address that is not public: private, loopback, link-local (cloud metadata), shared (CGNAT), multicast, reserved, and IPv6 addresses carrying one of them (mapped, 6to4, NAT64).
 
 - The name is resolved once. Every address is checked, and the connection goes to an address checked, so a second resolution cannot change it (DNS rebinding).
-- Each redirect is checked the same way. A redirect never goes from https to http, and credentials (`Authorization`, `Cookie`) go to the same origin only.
+- Each redirect is checked the same way. A redirect never goes from https to http, and a redirect to another origin drops `Authorization`, `Cookie` and the headers named in `credentials`.
 - TLS is verified against the name in the URL. `ca_file` trusts the CA of a server instead of the system's. There is no option to skip verification.
 - Each request has a timeout (30 s), a response limit (10 MiB) and at most 5 redirects. No proxy is used. Credentials in the URL are refused: pass them in a header. A `Host` header is refused: the host of the URL names the server and its certificate.
 - A failure is an `HttpError` that shows the origin of the URL only (`https://api.example.com`), never its path nor its query: they can carry a secret, such as the token of a webhook.
@@ -94,6 +94,42 @@ On a worker started with `--egress public` (a machine that runs the steps of sev
 The guard is a defence in depth with a clear message. The network rules of the worker are what forbids those addresses.
 
 Without `CRONPLANE_EGRESS` (your own workers), every address is allowed.
+
+### Downloads, credentials and retries
+
+```python
+credential = http_credential(action.inputs, secrets)
+for value in credential.to_mask:
+    action.mask(value)
+retries = HttpRetries(action.inputs.integer("retries"), longest_wait=30)
+last = retries.send(
+    "GET",
+    lambda: action.http.download(
+        http_url(action.inputs),
+        Path("report.csv"),
+        max_size=1 << 30,
+        headers={**http_headers(action.inputs), **credential.headers},
+        credentials=credential.headers,
+    ),
+)
+if last.answer.saved is None:
+    raise ActionError(f"the server answers {last.answer.status}")
+print(last.answer.saved.size, last.answer.saved.sha256, last.attempts)
+```
+
+`secrets` holds the secrets given to the step, by name.
+
+The inputs and secrets have fixed names, so every action that uses these functions is written the same way in a flow:
+
+| Function | Reads | Gives |
+|---|---|---|
+| `http_url(inputs)` | `url`, `query` | The URL with the parameters of `query` added to its own. |
+| `http_headers(inputs)` | `headers`, `auth_header` | The headers of the step. One that the request sets elsewhere (`Host`, `Authorization`, `Content-Length`…) is an `InputError` that names the input to use. |
+| `http_credential(inputs, secrets)` | `auth` (`none`, `bearer`, `basic`, `header`), `auth_header`, and the secrets `TOKEN`, `USERNAME`, `PASSWORD` | The headers that carry the credential, and the values to mask. |
+
+`HttpRetries` sends a request again after a status 429, 502, 503 or 504, or a lost connection. It waits 1 s at most, then twice as long at each attempt, up to 30 s; half of each wait is drawn at random. `Retry-After` replaces that wait; over the longest wait, the step fails at once. POST and PATCH are sent once, unless `unsafe` is set: sent twice, they can act twice.
+
+The download is written to a temporary file in the same folder, and takes its name once whole: a failure leaves no file, and a file already there stays as it was. Over `max_size`, in bytes, it is an `HttpError`. Only a status 200 is written: for another status, `saved` is `None` and the body is not read. The body is written as received: a compressed body stays compressed. A refusal of the disk is an `ActionError`.
 
 ## Encryption
 
