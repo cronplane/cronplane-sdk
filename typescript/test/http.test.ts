@@ -223,6 +223,12 @@ describe("requests", () => {
     expect(() => response.json()).toThrow(/the response is not JSON/);
   });
 
+  test("a JSON too deep to read is not JSON", () => {
+    const nested = "[".repeat(200_000) + "]".repeat(200_000);
+    const response = new Response(200, new Map(), new TextEncoder().encode(nested), "http://api.test/");
+    expect(() => response.json()).toThrow(/^http:\/\/api\.test: the response is not JSON: /);
+  });
+
   test("a response that is not JSON fails with the origin only", async () => {
     server.routes.set(SECRET_PATH, [200, {}, "hello"]);
     const response = await new HttpClient(Egress.Any).get(server.url(SECRET_PATH));
@@ -554,6 +560,15 @@ describe("errors", () => {
       const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
       return Promise.resolve(followRedirect(request, `http://other.test:abc${SECRET_PATH}`, 302));
     },
+    "redirect to a port that is a secret": async () => {
+      const request = { method: "GET", url: `https://api.test${SECRET_PATH}`, headers: {}, body: undefined };
+      return Promise.resolve(followRedirect(request, "http://other.test:s3cr3t/", 302));
+    },
+    "port that is a secret": async () => new HttpClient(Egress.Any).get("http://api.test:s3cr3t/"),
+    "not HTTP": async () =>
+      new HttpClient(Egress.Any).get(
+        await local((socket) => socket.once("data", () => socket.end("GET /s3cr3t is not for me\r\n\r\n"))),
+      ),
     "not http": async () => new HttpClient(Egress.Any).get(`ftp://api.test${SECRET_PATH}`),
     "not a URL": async () => new HttpClient(Egress.Any).get(`http://[s3cr3t${SECRET_PATH}`),
     credentials: async () => new HttpClient(Egress.Any).get(secretUrl("user:pass@api.test")),
