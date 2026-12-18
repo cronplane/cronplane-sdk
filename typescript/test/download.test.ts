@@ -83,6 +83,16 @@ test("a download takes its maximum size and not a byte more", async () => {
   expect(readFileSync(file("most"), "utf8")).toBe("0123456789");
 });
 
+test("a download over its maximum size leaves the server in the middle of a long answer", async () => {
+  // The server is still writing when the client goes: its socket gets an error.
+  const long = Buffer.concat([Buffer.from("HTTP/1.1 200 OK\r\n\r\n"), Buffer.alloc(8 << 20)]);
+  await answering(long, async (url, closed) => {
+    await rejects(client.download(url, file(), { maxSize: 10 }), /the download is over 10 bytes/);
+    await closed;
+  });
+  expect(files()).toEqual([]);
+});
+
 test("a download announced over its maximum size fails before its body", async () => {
   // The server sends no body and keeps the connection open: reading it would time out.
   const quick = new HttpClient(Egress.Any, { timeout: 500 });
