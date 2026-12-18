@@ -13,18 +13,20 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import io
 import ipaddress
 import json
+import re
 import socket
 import ssl
 import tempfile
 from collections.abc import Callable, Collection, Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TypeAlias, TypeVar
-from urllib.parse import SplitResult, urljoin, urlsplit, urlunsplit
+from urllib.parse import SplitResult, quote, urljoin, urlsplit
 
 from ._errors import ActionError, EgressError, HttpConnectionError, HttpError
 from ._json import JsonValue, parse
@@ -40,6 +42,15 @@ _Body = TypeVar("_Body")
 
 # The only status whose body is the file: 202 is not ready, 206 is a part of it.
 _OK = 200
+
+#: Every ASCII character: a URL keeps them as it writes them.
+_ASCII = bytes(range(128)).decode()
+#: What the URL standard of WHATWG keeps as it is in a path and in a query.
+_PATH_SAFE = "".join(c for c in _ASCII[0x21:0x7F] if c not in '"#<>?^`{}')
+_QUERY_SAFE = "".join(c for c in _ASCII[0x21:0x7F] if c not in "\"#<>'")
+#: A URL with one of them is refused: libraries remove, encode or refuse them, each its way.
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
 
 # What a download holds in memory at once.
 _BLOCK = 64 << 10
@@ -258,12 +269,22 @@ class HttpClient:
         # Same rule as the TypeScript library: the URL alone names the server and its certificate.
         if any(name.lower() == "host" for name in current.headers):
             raise HttpError(f"{origin(_target(first.url))}: the Host header comes from the URL")
+        _check_headers(_target(first.url), current.headers)
         for _ in range(self.max_redirects + 1):
             answer, received = self._send(current, receive)
-            location = _headers_of(answer).get("location")
-            if answer.status not in _REDIRECTS or location is None:
+            # An empty one is left out, as Bun 1.2 and 1.3 do (http.client strips blanks first).
+            locations = [v for v in answer.msg.get_all("location") or [] if v]
+            if answer.status not in _REDIRECTS or not locations:
                 return answer, received, current.url
-            current = follow_redirect(current, location, answer.status)
+            # OWS of RFC 9110, 5.5: around the value, not in it.
+            location = locations[0].strip(" \t")
+            # Some libraries join two Location with ", ": no place is sure. A URI has no space.
+            if len(locations) > 1 or " " in location:
+                raise HttpError(
+                    f"{origin(urlsplit(current.url))}: the redirect gives no single URL"
+                )
+            # http.client reads each byte of a header as a character.
+            current = follow_redirect(current, _encoded(location.encode("latin-1")), answer.status)
         raise HttpError(f"{origin(urlsplit(first.url))}: more than {self.max_redirects} redirects")
 
     def _read(self, answer: http.client.HTTPResponse, parts: SplitResult) -> bytes:
@@ -279,6 +300,9 @@ class HttpClient:
         self, request: Request, receive: Callable[[http.client.HTTPResponse, SplitResult], _Body]
     ) -> tuple[http.client.HTTPResponse, _Body]:
         parts = _target(request.url)
+        if _CONTROL.search(request.url):
+            # Its message would hold the path and the query.
+            raise HttpError(f"{request.method} {origin(parts)}: the URL holds a control character")
         host = parts.hostname or ""
         port = _port(parts)
         if self.allowed is not None:
@@ -303,16 +327,13 @@ class HttpClient:
         )
         # The socket already goes to the address checked: no second resolution.
         connection.sock = sock
-        path = urlunsplit(("", "", parts.path or "/", parts.query, ""))
+        connection.response_class = _WholeHead
+        path = _request_target(parts)
         try:
             connection.request(request.method, path, body=request.body, headers=request.headers)
-            answer = connection.getresponse()
-            return answer, receive(answer, parts)
-        except http.client.InvalidURL:
-            # Its message and its cause hold the path and the query.
-            raise HttpError(
-                f"{request.method} {origin(parts)}: the URL holds a space or a control character"
-            ) from None
+            # The connection leaves open an answer after which the server closes.
+            with connection.getresponse() as answer:
+                return answer, receive(answer, parts)
         except (OSError, http.client.HTTPException) as e:
             broken = (ConnectionError, TimeoutError, http.client.IncompleteRead)
             failed = HttpConnectionError if isinstance(e, broken) else HttpError
@@ -368,7 +389,9 @@ def _whole_file(to: Path) -> Generator[Callable[[bytes], None]]:
             part.chmod(0o644)
             part.replace(to)
     except BaseException:
-        part.unlink(missing_ok=True)
+        # A temporary file that stays does not hide the error.
+        with suppress(OSError):
+            part.unlink(missing_ok=True)
         raise
 
 
@@ -387,6 +410,71 @@ def _headers_of(answer: http.client.HTTPResponse) -> dict[str, str]:
         key = name.lower()
         headers[key] = f"{headers[key]}, {value}" if key in headers else value
     return headers
+
+
+class _HeadLines(io.BufferedReader):
+    """The bytes of an answer, with the last line read of its head."""
+
+    last = b""
+
+    def readline(self, size: int | None = -1, /) -> bytes:
+        self.last = super().readline(size)
+        return self.last
+
+
+class _WholeHead(http.client.HTTPResponse):
+    """An answer cut in its headers is a lost connection: `http.client` takes the cut for
+    the end of the headers, and the answer for one without a body."""
+
+    def __init__(
+        self,
+        sock: socket.socket,
+        debuglevel: int = 0,
+        method: str | None = None,
+        url: str | None = None,
+    ) -> None:
+        super().__init__(sock, debuglevel, method, url)
+        self.fp.close()
+        self._lines = _HeadLines(sock.makefile("rb", buffering=0))
+        self.fp = self._lines
+
+    def begin(self) -> None:
+        super().begin()
+        if self._lines.last not in (b"\r\n", b"\n"):
+            self.close()
+            raise ConnectionError("the answer is cut in its headers")
+
+
+#: A field name is a token (RFC 9110, 5.1 and 5.6.2).
+_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+#: Out of it, servers and libraries read a value each their way (RFC 9110, 5.5).
+_VALUE = re.compile(r"[\t\x20-\x7e]*")
+
+
+def _check_headers(target: SplitResult, headers: Mapping[str, str]) -> None:
+    """`HttpError` for a header no library sends; never with its value, which may be a secret."""
+    for name, value in headers.items():
+        if _NAME.fullmatch(name) is None:
+            shown = json.dumps(name, ensure_ascii=False)
+            raise HttpError(f"{origin(target)}: {shown} is not the name of a header")
+        if _VALUE.fullmatch(value) is None:
+            raise HttpError(
+                f"{origin(target)}: the header {name}: "
+                "a value holds printable ASCII characters only"
+            )
+
+
+def _request_target(parts: SplitResult) -> str:
+    """The path and the query, encoded as the URL standard of WHATWG encodes them."""
+    # A backslash in the path is a slash for an http(s) URL.
+    path = quote((parts.path or "/").replace("\\", "/"), safe=_PATH_SAFE)
+    query = quote(parts.query, safe=_QUERY_SAFE)
+    return f"{path}?{query}" if parts.query else path
+
+
+def _encoded(target: str | bytes) -> str:
+    """`target` with what is out of ASCII in percent-encoded UTF-8, or in its own bytes."""
+    return quote(target, safe=_ASCII)
 
 
 def _lower(names: Collection[str]) -> frozenset[str]:
@@ -433,8 +521,16 @@ def follow_redirect(current: Request, location: str, status: int) -> Request:
     """The request a redirect asks for. It never goes from https to http;
     credentials go to the same origin only; 303, and 301 or 302 after a
     POST, become a GET without a body."""
-    target = urljoin(current.url, location)
-    old, new = urlsplit(current.url), _target(target)
+    old = urlsplit(current.url)
+    # A backslash before the query is a slash in an http(s) URL (WHATWG), host part included.
+    end = min((i for i in (location.find("?"), location.find("#")) if i != -1), default=None)
+    location = location[:end].replace("\\", "/") + (location[end:] if end is not None else "")
+    try:
+        target = urljoin(current.url, location)
+    except ValueError:
+        # Its message may hold the URL.
+        raise HttpError(f"{origin(old)}: redirected to what is not a URL") from None
+    new = _target(target)
     if old.scheme == "https" and new.scheme != "https":
         raise HttpError(f"{origin(old)}: redirected to {origin(new)}, from https to http")
     method, body = current.method, current.body

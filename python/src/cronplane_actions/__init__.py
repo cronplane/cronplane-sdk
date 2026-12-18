@@ -28,7 +28,7 @@ from ._errors import (
 )
 from ._http import Download, Egress, HttpClient, Response, SavedFile, is_public
 from ._http_auth import HttpAuth, HttpCredential, clean_secret, http_credential
-from ._http_inputs import http_headers, http_url
+from ._http_inputs import SET_ELSEWHERE, http_headers, http_url
 from ._http_retry import HttpAttempts, HttpClock, HttpRetries
 from ._json import JsonValue
 from ._mapping import DocumentMapping
@@ -57,6 +57,7 @@ __all__ = [
     "MAX_OUTPUT_BYTES",
     "MAX_STATE_BYTES",
     "REQUIRES_CRONPLANE",
+    "SET_ELSEWHERE",
     "Action",
     "ActionError",
     "AllowedHosts",

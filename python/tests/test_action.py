@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import traceback
 
 import pytest
 
@@ -102,6 +103,19 @@ def test_a_secret_comes_from_its_variable_or_its_file(step: Step) -> None:
         action.secret("../KEY")
 
 
+def test_a_secret_that_is_not_utf_8_is_an_error_without_its_bytes(step: Step) -> None:
+    secrets = step.dir / "secrets"
+    secrets.mkdir()
+    (secrets / "KEY").write_bytes(b"s3cr3t\xff")
+    step.env["CRONPLANE_SECRETS"] = str(secrets)
+    with pytest.raises(SecretError) as refused:
+        step.action().secret("KEY")
+    assert str(refused.value) == "secret KEY: cannot be read: it is not UTF-8 text"
+    shown = "".join(traceback.format_exception(refused.value))
+    assert "s3cr3t" not in shown
+    assert "xff" not in shown
+
+
 def test_a_masked_value_is_added_to_the_mask_file_and_a_blank_one_ignored(step: Step) -> None:
     action = step.action()
     action.mask("tok-123")
@@ -169,3 +183,11 @@ def test_files_that_cannot_be_read_or_written_name_the_file(step: Step) -> None:
     del step.env["CRONPLANE_SECRETS"]
     with pytest.raises(SecretError, match="secret KEY: not given to the step"):
         step.action().secret("KEY")
+
+
+def test_a_secret_keeps_its_byte_order_mark(step: Step) -> None:
+    secrets = step.dir / "secrets"
+    secrets.mkdir()
+    (secrets / "KEY").write_bytes(b"\xef\xbb\xbfpw")
+    step.env["CRONPLANE_SECRETS"] = str(secrets)
+    assert step.action().secret("KEY") == "\ufeffpw"

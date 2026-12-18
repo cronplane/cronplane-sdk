@@ -97,6 +97,17 @@ describe("secrets and masked values", () => {
     expect(() => action.secret("OTHER")).toThrow(new SecretError("secret OTHER: not given to the step (is it in the action's secrets?)"));
     expect(() => action.secret("../KEY")).toThrow(/not the name of a secret/);
     expect(() => action.secret("DIR")).toThrow(/secret DIR: cannot be read/);
+    writeFileSync(join(step.dir, "secrets", "KEY8"), Buffer.from([0x73, 0x33, 0x63, 0x72, 0x33, 0x74, 0xff]));
+    let refused: unknown;
+    try {
+      action.secret("KEY8");
+    } catch (e) {
+      refused = e;
+    }
+    expect(refused).toEqual(new SecretError("secret KEY8: cannot be read: it is not UTF-8 text"));
+    expect(refused instanceof Error && "cause" in refused).toBe(false);
+    writeFileSync(join(step.dir, "secrets", "BOM"), Buffer.from([0xef, 0xbb, 0xbf, 0x70, 0x77]));
+    expect(action.secret("BOM")).toBe("\ufeffpw");
   });
 
   test("a masked value is added to the mask file and a blank one ignored", () => {

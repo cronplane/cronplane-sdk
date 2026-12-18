@@ -1,7 +1,7 @@
 /** The files of a step: written whole, at once. */
 
 import { randomUUID } from "node:crypto";
-import { closeSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, fchmodSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 import { ActionError } from "./errors.ts";
@@ -33,7 +33,8 @@ export class WholeFile {
   private open = true;
 
   constructor(private readonly to: string) {
-    this.part = join(dirname(to), `.${basename(to)}.${randomUUID()}.tmp`);
+    // Not the name of the file: with more characters, it may be too long.
+    this.part = join(dirname(to), `.download-${randomUUID()}.tmp`);
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- beside the path the action gives
     this.fd = this.onDisk(() => openSync(this.part, "wx"));
   }
@@ -49,16 +50,22 @@ export class WholeFile {
   /** Puts the file in its place. */
   place(): void {
     this.onDisk(() => {
+      // The next steps read it, whatever their user.
+      fchmodSync(this.fd, 0o644);
       this.close();
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- the path the action gives
       renameSync(this.part, this.to);
     });
   }
 
-  /** Leaves no file; nothing after `place`. */
+  /** Leaves no file; nothing after `place`. A file that stays does not hide the error before it. */
   discard(): void {
-    this.close();
-    rmSync(this.part, { force: true });
+    try {
+      this.close();
+      rmSync(this.part, { force: true });
+    } catch {
+      // The caller has the error to give.
+    }
   }
 
   private close(): void {

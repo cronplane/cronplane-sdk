@@ -142,6 +142,9 @@ An action that sends an HTTP request declares the inputs `url`, `query`, `header
 | `headers.sent` | Headers of a step, with those `sent`. |
 | `headers.set_elsewhere` | The headers a step does not set in `headers`, whatever their case, each with the reason its error gives. |
 | `credential` | Inputs and secrets, with the `headers` that carry the credential and the values `to_mask`, or the `error`, `of` an input or a secret. |
+| `client` | The names and the values of headers the client sends, and those it refuses before it resolves the host. `targets`: a `path` of a URL and the one `asked`. `locations_refused`: the Location lines of a redirect that gives no single URL, written as Latin-1 bytes. Two limits stay: a `%2e` segment of a Location is sent as it is by Python and read as `.` by Bun, and a Location that starts with a control character is followed by Python and refused by Bun. `redirects`: a `location` a server gives (`{address}` is its host and port) and the path `asked` next. `paths_refused`: a path with a control character, refused before the request. |
 | `retry` | The `answers` a server gives in turn: a status, or a connection `lost`. Then the number of `attempts`, the `waits` between them, and the last `status` or the `error`. |
+
+A parameter keeps its place in `query`, except a name made of digits only: the TypeScript library sends it first, in numeric order. Do not count on the order of such names.
 
 In `retry`, times are in seconds, the clock stands at `now`, and `share` is the part of each random draw: 0 for the shortest wait, 1 for the longest.

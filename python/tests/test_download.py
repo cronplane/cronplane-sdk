@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import gzip
+import http.client
 import re
 import resource
+import socket
 import tracemalloc
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -20,6 +23,7 @@ from cronplane_actions import (
     HttpError,
     SavedFile,
 )
+from cronplane_actions._network import IpAddress
 
 from .conftest import OK, Server, answering
 
@@ -204,3 +208,76 @@ def test_the_maximum_size_counts_every_block_read(tmp_path: Path) -> None:
         pytest.raises(HttpError, match="the download is over 150000 bytes"),
     ):
         HttpClient(Egress.ANY).download(url, tmp_path / "f", max_size=150_000)
+
+
+@pytest.mark.parametrize(
+    ("head", "failure"),
+    [
+        (b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 11\r\n\r\n", HttpError),
+        (b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n0123456789A", HttpError),
+        (b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 3\r\n\r\nabc", None),
+    ],
+    ids=["announced over", "over", "unread"],
+)
+def test_a_download_closes_its_connection(
+    head: bytes, failure: type[HttpError] | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[socket.socket] = []
+    answers: list[http.client.HTTPResponse] = []
+
+    def connect(address: IpAddress, port: int, timeout: float) -> socket.socket:
+        opened.append(socket.create_connection((str(address), port), timeout))
+        return opened[-1]
+
+    given = http.client.HTTPConnection.getresponse
+
+    def kept(connection: http.client.HTTPConnection) -> http.client.HTTPResponse:
+        # A response still held, as an error holds it, is not closed by its end of life.
+        answers.append(given(connection))
+        return answers[-1]
+
+    monkeypatch.setattr(http.client.HTTPConnection, "getresponse", kept)
+    client = HttpClient(Egress.ANY, connect=connect)
+    with answering(head) as url, pytest.raises(failure) if failure else nullcontext():
+        client.download(url, tmp_path / "f", max_size=10)
+    assert [sock.fileno() for sock in opened] == [-1]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        b"HTTP/1.1 200 OK\r\n",
+        b"HTTP/1.1 200 OK\r\nDate: x\r\nConte",
+        b"HTTP/1.1 200 OK\r\nA: b\r\n",
+    ],
+)
+def test_an_answer_cut_in_its_headers_is_no_empty_file(head: bytes, tmp_path: Path) -> None:
+    (tmp_path / "f").write_bytes(b"before")
+    client = HttpClient(Egress.ANY)
+    with answering(head) as url, pytest.raises(HttpConnectionError, match="cut in its headers"):
+        client.download(url, tmp_path / "f", max_size=10)
+    with answering(head) as url, pytest.raises(HttpConnectionError, match="cut in its headers"):
+        client.get(url)
+    assert (files(tmp_path), (tmp_path / "f").read_bytes()) == (["f"], b"before")
+
+
+def test_a_temporary_file_that_stays_does_not_hide_the_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(path: Path, *, missing_ok: bool = False) -> None:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(Path, "unlink", refused)
+    with answering(OK % 10 + b"abc") as url, pytest.raises(HttpConnectionError, match="cut after"):
+        HttpClient(Egress.ANY).download(url, tmp_path / "f", max_size=10)
+
+
+def test_a_head_ends_after_its_headers_whatever_length_it_gives() -> None:
+    with answering(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n") as url:
+        response = HttpClient(Egress.ANY, timeout=2).request("HEAD", url)
+    assert (response.status, response.body) == (200, b"")
+
+
+def test_a_head_of_bare_line_feeds_is_whole() -> None:
+    with answering(b"HTTP/1.1 200 OK\nContent-Length: 2\n\nok") as url:
+        assert HttpClient(Egress.ANY).get(url).body == b"ok"

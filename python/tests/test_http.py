@@ -56,7 +56,10 @@ def test_an_address_out_of_the_internet_is_not_public(address: str) -> None:
     assert not is_public(ipaddress.ip_address(address))
 
 
-@pytest.mark.parametrize("address", ["1.1.1.1", "2606:4700:4700::1111", "64:ff9b::101:101"])
+@pytest.mark.parametrize(
+    "address",
+    ["1.1.1.1", "2606:4700:4700::1111", "64:ff9b::101:101", "::ffff:1.1.1.1", "2002:101:101::1"],
+)
 def test_an_address_of_the_internet_is_public(address: str) -> None:
     assert is_public(ipaddress.ip_address(address))
 
@@ -227,6 +230,8 @@ def test_a_post_sends_its_body(server: Server) -> None:
         ("ftp://example.com/", "an http or https URL is expected"),
         ("http:///path", "the URL has no host"),
         ("https://user:pass@example.com/", "credentials in the URL"),
+        ("https://:pass@example.com/", "credentials in the URL"),
+        ("https://user@example.com/", "credentials in the URL"),
         ("http://example.com:99999/", "out of range"),
     ],
 )
@@ -484,14 +489,15 @@ def test_a_redirect_from_https_to_http_fails_with_both_origins_only() -> None:
     assert error == "https://api.test: redirected to http://other.test, from https to http"
 
 
-def test_a_url_with_a_space_fails_with_the_origin_only_and_no_cause(server: Server) -> None:
+def test_a_url_with_a_control_character_fails_with_the_origin_only_and_no_cause(
+    server: Server,
+) -> None:
     with pytest.raises(HttpError) as failed:
-        HttpClient(Egress.ANY).get(server.url(f"{SECRET_PATH} more"))
+        HttpClient(Egress.ANY).get(server.url(f"{SECRET_PATH}\x01more"))
     assert str(failed.value) == (
-        f"GET http://127.0.0.1:{server.port}: the URL holds a space or a control character"
+        f"GET http://127.0.0.1:{server.port}: the URL holds a control character"
     )
     assert failed.value.__cause__ is None
-    assert failed.value.__suppress_context__
 
 
 def test_a_port_out_of_range_fails_with_the_host_only() -> None:
@@ -768,3 +774,31 @@ def test_a_location_without_a_redirect_is_not_followed(server: Server) -> None:
     server.routes["/made"] = (201, {"location": "/item"}, b"made")
     assert HttpClient(Egress.ANY).get(server.url("/made")).text() == "made"
     assert len(server.seen) == 1
+
+
+def test_a_redirect_to_what_is_no_url_is_an_error_without_it(server: Server) -> None:
+    server.routes["/start"] = (302, {"location": "http://[s3cr3t"}, b"")
+    with pytest.raises(HttpError) as failed:
+        HttpClient(Egress.ANY).get(server.url("/start"))
+    assert str(failed.value) == f"http://127.0.0.1:{server.port}: redirected to what is not a URL"
+    assert failed.value.__cause__ is None
+
+
+def test_a_redirect_out_of_ascii_goes_to_the_bytes_the_server_gave() -> None:
+    seen: list[bytes] = []
+    head = "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: /é\r\n\r\n".encode()
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        for answer in (head, b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"):
+            connection, _ = listener.accept()
+            with connection:
+                seen.append(connection.recv(65536).split(b" ")[1])
+                connection.sendall(answer)
+
+    thread = threading.Thread(target=serve)
+    thread.start()
+    HttpClient(Egress.ANY).get(f"http://127.0.0.1:{listener.getsockname()[1]}/")
+    thread.join()
+    listener.close()
+    assert seen == [b"/", b"/%C3%A9"]

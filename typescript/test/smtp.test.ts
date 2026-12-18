@@ -36,6 +36,9 @@ function between(text: string, open: string, close: string): string {
  * client write about 5 MB before it waits.
  */
 const SLOW_MARKS = [1e6, 12e6];
+/** A timeout no test waits for: a busy machine can stop a test for seconds. */
+const PATIENT = 4500;
+
 /** What ends a line for Python's `str.splitlines`. */
 const LINE_BREAKS = ["\n", "\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"];
 /** What a subject, a display name or a file name loses: line breaks, and the controls of C0, DEL and C1 at their edges. */
@@ -391,12 +394,12 @@ describe("the SMTP client", () => {
   /** A client for which `relay.test` is another machine, connected to the mailbox. */
   const far = (options: SmtpOptions = {}, egress: Egress = Egress.Any): SmtpClient =>
     new SmtpClient(egress, {
-      timeout: 2000,
+      timeout: PATIENT,
       resolve: resolver({ "relay.test": ["203.0.113.5"], "inside.test": ["10.0.0.5"], "void.test": [] }),
       dial: (): Address => ({ address: "127.0.0.1", family: 4 }),
       ...options,
     });
-  const near = (): SmtpClient => new SmtpClient(Egress.Any, { timeout: 2000 });
+  const near = (): SmtpClient => new SmtpClient(Egress.Any, { timeout: PATIENT });
 
   test("a message goes to this machine in clear", async () => {
     await near().send(box.url(), { ...MESSAGE, html: "<p>Le taux a <b>changé</b>.</p>" });
@@ -824,7 +827,7 @@ describe("the SMTP client", () => {
     await sending(18_200_000);
     expect(box.messages.length).toBe(1);
     await rejects(sending(18_400_000), /over the 25000000 bytes/);
-  });
+  }, 20_000);
 
   test("recipients the server refuses beside accepted ones are given back", async () => {
     box.refused.add("gone@example.com");
@@ -1051,7 +1054,7 @@ describe("the SMTP client", () => {
   test("a text of 18.2 MB goes in lines of 76 characters, under the 25 MB of a message", async () => {
     await new SmtpClient(Egress.Any, { timeout: 10_000 }).send(box.url(), { ...MESSAGE, text: "x".repeat(18_200_000) });
     expect(box.messages.length).toBe(1);
-  });
+  }, 20_000);
 
   test("a server named by an IPv6 address is reached at that address", async () => {
     const client = new SmtpClient(Egress.Any, { timeout: 2000, resolve: resolver({ "::1": ["127.0.0.1"] }) });

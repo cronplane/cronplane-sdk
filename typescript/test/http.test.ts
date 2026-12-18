@@ -18,7 +18,7 @@ import {
   isPublic,
   Response,
 } from "../src/index.ts";
-import { followRedirect, isConnectionFailure, lookupOf } from "../src/http.ts";
+import { followRedirect, isConnectionFailure, lookupOf, systemResolve } from "../src/http.ts";
 import { directory, rejects, resolver, Server, toLocal } from "./helpers.ts";
 
 /** Bun 1.2 and 1.3 give a few failures the code of another: the README says which. */
@@ -144,6 +144,49 @@ describe("requests", () => {
     expect(server.seen.map(({ method, body }) => [method, body])).toEqual([["POST", '{"a":1}'], ["GET", ""]]);
   });
 
+  test("a post of JSON says so, unless the action says otherwise", async () => {
+    server.routes.set("/form", [200, {}, ""]);
+    const client = new HttpClient(Egress.Any);
+    await client.postJson(server.url("/form"), { a: 1 });
+    await client.postJson(server.url("/form"), { a: 1 }, { "content-type": "application/ld+json" });
+    expect(server.seen.map(({ headers }) => headers["content-type"])).toEqual(["application/json", "application/ld+json"]);
+  });
+
+  test("a redirect without a location is the answer", async () => {
+    server.routes.set("/moved", [302, {}, "where?"]);
+    const response = await new HttpClient(Egress.Any).get(server.url("/moved"));
+    expect([response.status, response.text(), server.seen.length]).toEqual([302, "where?", 1]);
+  });
+
+  test("the credential of a proxy goes to the same origin only", () => {
+    const request = { method: "GET", url: "http://a.test/", headers: { "Proxy-Authorization": "Basic c2VjcmV0" }, body: undefined };
+    expect(followRedirect(request, "http://b.test/", 302).headers).toEqual({});
+  });
+
+  test("the timeout counts from the last bytes, not from the start", async () => {
+    const [tcp, port] = await tcpServer((socket) =>
+      socket.once("data", () => {
+        socket.write("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n");
+        let left = 5;
+        const pace = setInterval(() => {
+          socket.write("x");
+          if (--left === 0) {
+            clearInterval(pace);
+          }
+        }, 300);
+      }),
+    );
+    // The body takes 1.5 s, each byte 300 ms: room for a busy machine.
+    const response = await new HttpClient(Egress.Any, { timeout: 1000 }).get(`http://127.0.0.1:${String(port)}/`);
+    tcp.close();
+    expect(response.text()).toBe("xxxxx");
+  });
+
+  test("an address of the system has its family", async () => {
+    expect(await systemResolve("127.0.0.1")).toEqual([{ address: "127.0.0.1", family: 4 }]);
+    expect(await systemResolve("::1")).toEqual([{ address: "::1", family: 6 }]);
+  });
+
   test("a post sends its body", async () => {
     server.routes.set("/raw", [201, {}, ""]);
     const response = await new HttpClient(Egress.Any).post(server.url("/raw"), new TextEncoder().encode("payload"), { "x-a": "1" });
@@ -209,6 +252,8 @@ describe("failures", () => {
   test.each([
     ["ftp://example.com/", /an http or https URL is expected/],
     ["https://user:pass@example.com/", /credentials in the URL/],
+    ["https://:pass@example.com/", /credentials in the URL/],
+    ["https://user@example.com/", /credentials in the URL/],
     ["http://example.com:99999/", /not a URL/],
   ])("%s is refused before resolving", async (url, message) => {
     const resolved: string[] = [];
@@ -709,6 +754,22 @@ describe("https", () => {
     expect(await serverNames("DNS:api.test", (port) => `https://api.test:${String(port)}/`)).toEqual(["api.test"]);
   });
 
+  test.skipIf(BUN_1_2)("reaches a public address, which the clear text of http does not", async () => {
+    const tls = await tlsServer("DNS:api.test", (socket) => socket.once("data", () => socket.end("HTTP/1.1 204 No Content\r\n\r\n")));
+    const at = `api.test:${String(tls.port)}`;
+    const away = new HttpClient(Egress.Any, {
+      caFile: tls.caFile,
+      resolve: resolver({ "api.test": ["203.0.113.7"] }),
+      dial: toLocal([]),
+    });
+    try {
+      expect((await away.get(`https://${at}/`)).status).toBe(204);
+      await rejects(away.get(`http://${at}/`), EgressError);
+    } finally {
+      tls.close();
+    }
+  });
+
   test("reaches an address that its certificate names, and says no name", async () => {
     const [name] = await serverNames("IP:127.0.0.1", (port) => `https://127.0.0.1:${String(port)}/`);
     expect(name === undefined || name === false || name === null).toBe(true);
@@ -731,4 +792,26 @@ describe("https", () => {
     expect(error).toBeInstanceOf(HttpError);
     expect(error).not.toBeInstanceOf(HttpConnectionError);
   });
+});
+
+test("a redirect out of ASCII goes to the bytes the server gave", async () => {
+  const asked: string[] = [];
+  const raw = createTcpServer((socket) => {
+    socket.on("error", () => undefined);
+    socket.once("data", (head) => {
+      asked.push(head.toString("latin1").split(" ")[1] ?? "");
+      socket.end(asked.length === 1
+        ? Buffer.from("HTTP/1.1 302 Found\r\nContent-Length: 0\r\nLocation: /é\r\n\r\n")
+        : "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+    });
+  });
+  await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+  const address = raw.address();
+  const port = typeof address === "object" && address !== null ? address.port : 0;
+  try {
+    await new HttpClient(Egress.Any).get(`http://127.0.0.1:${String(port)}/`);
+  } finally {
+    raw.close();
+  }
+  expect(asked).toEqual(["/", "/%C3%A9"]);
 });

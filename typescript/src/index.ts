@@ -40,7 +40,7 @@ export {
   type SavedFile,
 } from "./http.ts";
 export { cleanSecret, httpCredential, type HttpCredential, type HttpSecrets } from "./http-auth.ts";
-export { httpHeaders, httpUrl } from "./http-inputs.ts";
+export { httpHeaders, httpUrl, SET_ELSEWHERE } from "./http-inputs.ts";
 export { type Answered, type HttpAttempts, type HttpClock, HttpRetries, type HttpRetriesOptions } from "./http-retry.ts";
 export type { JsonValue } from "./json.ts";
 export { DocumentMapping, type MappingContext } from "./mapping.ts";

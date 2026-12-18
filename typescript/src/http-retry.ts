@@ -12,8 +12,16 @@ const MAX_DELAY = 30_000;
 // POST and PATCH are not idempotent (RFC 9110, 9.2.2): sent twice, they may act twice.
 const UNSAFE: ReadonlySet<string> = new Set(["POST", "PATCH"]);
 
-/** An HTTP date in GMT (RFC 9110, 5.6.7). */
-const HTTP_DATE = /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} (?:GMT|-0000)$/;
+/** The longest wait written in seconds, over 31 years. */
+const MOST_SECONDS = 999_999_999;
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+// IMF-fixdate, also at +0000 and -0000 as mail writes GMT; then RFC 850, then asctime.
+const HTTP_DATES = [
+  /^[A-Z][a-z]{2}, (?<day>\d{2}) (?<month>[A-Z][a-z]{2}) (?<year>\d{4}) (?<time>\d{2}:\d{2}:\d{2}) (?:GMT|[+-]0000)$/,
+  /^[A-Z][a-z]{5,8}, (?<day>\d{2})-(?<month>[A-Z][a-z]{2})-(?<year>\d{2}) (?<time>\d{2}:\d{2}:\d{2}) GMT$/,
+  /^[A-Z][a-z]{2} (?<month>[A-Z][a-z]{2}) (?<day>[ \d]\d) (?<time>\d{2}:\d{2}:\d{2}) (?<year>\d{4})$/,
+];
 
 /** The time between two attempts, in milliseconds: tests give one that does not wait. */
 export interface HttpClock {
@@ -84,7 +92,7 @@ export class HttpRetries {
     }
     if (asked > this.options.longestWait) {
       throw new HttpError(
-        `the server asks to wait ${seconds(asked)} s, over the timeout of ${seconds(this.options.longestWait)} s`,
+        `the server asks to wait ${seconds(asked)} s, over the timeout of ${String(Math.floor(this.options.longestWait / 1000))} s`,
       );
     }
     return asked;
@@ -105,15 +113,42 @@ async function outcomeOf<A>(attempt: () => Promise<A>): Promise<A | HttpConnecti
 
 /** The milliseconds Retry-After asks for (RFC 9110, 10.2.3); undefined without a valid one. */
 function retryAfter(answer: Answered, now: Date): number | undefined {
-  const value = answer.headers.get("retry-after")?.trim() ?? "";
+  // OWS of RFC 9110, 5.6.3: a space or a tab.
+  const value = answer.headers.get("retry-after")?.replace(/^[ \t]+|[ \t]+$/g, "") ?? "";
   if (/^\d+$/.test(value)) {
     return Number(value) * 1000;
   }
-  const at = HTTP_DATE.test(value) ? Date.parse(value) : NaN;
-  return Number.isNaN(at) ? undefined : Math.max(at - now.getTime(), 0);
+  const at = httpDate(value, now);
+  return at === undefined ? undefined : Math.max(at - now.getTime(), 0);
 }
 
-/** `ms` in seconds, as the other libraries write them. */
+/** An HTTP date in one of its three forms (RFC 9110, 5.6.7), always in GMT. */
+function httpDate(text: string, now: Date): number | undefined {
+  const found = HTTP_DATES.map((form) => form.exec(text)?.groups).find((groups) => groups !== undefined);
+  if (found === undefined) {
+    return undefined;
+  }
+  const { day = "", month = "", time = "", year: written = "" } = found;
+  let year = Number(written);
+  if (written === "0000") {
+    // No year 0 in the calendar of RFC 9110.
+    return undefined;
+  }
+  if (written.length === 2) {
+    // Over 50 years ahead, the year is the last one that ends with these digits.
+    const current = now.getUTCFullYear();
+    year += Math.floor(current / 100) * 100;
+    year -= year > current + 50 ? 100 : 0;
+  }
+  const digits = (value: number, length: number): string => String(value).padStart(length, "0");
+  const date = `${digits(year, 4)}-${digits(MONTHS.indexOf(month) + 1, 2)}-${day.replace(" ", "0")}T${time}.000Z`;
+  const at = Date.parse(date);
+  // Date.parse moves a day the month does not have to the next month.
+  return !Number.isNaN(at) && new Date(at).toISOString() === date ? at : undefined;
+}
+
+/** `ms` in whole seconds. */
 function seconds(ms: number): string {
-  return ms === Infinity ? "inf" : String(Number((ms / 1000).toPrecision(6)));
+  const whole = Math.ceil(ms / 1000);
+  return whole <= MOST_SECONDS ? String(whole) : `over ${String(MOST_SECONDS)}`;
 }

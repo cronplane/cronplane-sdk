@@ -206,6 +206,11 @@ class Action:
                 pass
             except OSError as e:
                 raise SecretError(f"secret {name}: cannot be read: {e}") from e
+            except UnicodeDecodeError as e:
+                # The error holds the bytes of the secret: its context is not shown.
+                raise SecretError(
+                    f"secret {name}: cannot be read: it is not UTF-8 text"
+                ) from ValueError(e.reason)
         raise SecretError(f"secret {name}: not given to the step (is it in the action's secrets?)")
 
     def mask(self, value: str) -> None:

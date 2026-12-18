@@ -226,8 +226,17 @@ export class Action {
       try {
         // The name is checked above: a plain file name in the directory.
         // eslint-disable-next-line security/detect-non-literal-fs-filename
-        return readFileSync(join(directory, name), "utf8");
+        const bytes = readFileSync(join(directory, name));
+        try {
+          return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+        } catch {
+          // Its error could hold the bytes of the secret.
+          throw new SecretError(`secret ${name}: cannot be read: it is not UTF-8 text`);
+        }
       } catch (e) {
+        if (e instanceof SecretError) {
+          throw e;
+        }
         if (!isMissing(e)) {
           throw new SecretError(`secret ${name}: cannot be read: ${String(e)}`, { cause: e });
         }

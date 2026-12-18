@@ -253,14 +253,24 @@ export class HttpClient {
     if (Object.keys(current.headers).some((name) => name.toLowerCase() === "host")) {
       throw new HttpError(`${parseTarget(first.url).origin}: the Host header comes from the URL`);
     }
+    checkHeaders(parseTarget(first.url), current.headers);
     for (let hop = 0; hop <= this.maxRedirects; hop++) {
       const { answer, received } = await this.send(current, receive);
       const status = answer.statusCode ?? 0;
-      const { location } = answer.headers;
+      // An empty Location is left out: Bun 1.2 and 1.3 drop it.
+      const locations = answer.rawHeaders
+        .filter((_, i) => i % 2 === 1 && answer.rawHeaders[i - 1]?.toLowerCase() === "location")
+        .map((value) => value.replace(OWS, ""))
+        .filter((value) => value !== "");
+      const [location] = locations;
       if (!REDIRECTS.has(status) || location === undefined) {
         return { answer, received, at: current.url };
       }
-      current = followRedirect(current, location, status);
+      // Bun 1.2 and 1.3 join two Location with ", ": no place is sure. A URI has no space.
+      if (locations.length > 1 || location.includes(" ")) {
+        throw new HttpError(`${parseTarget(current.url).origin}: the redirect gives no single URL`);
+      }
+      current = followRedirect(current, encodedBytes(location), status);
     }
     throw new HttpError(`${new URL(first.url).origin}: more than ${String(this.maxRedirects)} redirects`);
   }
@@ -284,6 +294,10 @@ export class HttpClient {
 
   private async send<B>(request: Request, receive: Receive<B>): Promise<Answer<B>> {
     const target = parseTarget(request.url);
+    // The URL parser removes or encodes them; the other libraries refuse them.
+    if (CONTROL.test(request.url)) {
+      throw new HttpError(`${request.method} ${target.origin}: the URL holds a control character`);
+    }
     const host = target.hostname.replace(/^\[(.*)\]$/, "$1");
     const port = target.port === "" ? defaultPort(target) : Number(target.port);
     this.allowed?.check(host, port);
@@ -307,6 +321,8 @@ export class HttpClient {
       const fail = (e: unknown): void => {
         failed = true;
         clearTimeout(silence);
+        // Under Bun 1.2, to destroy the answer leaves the connection open.
+        sent.destroy();
         receiver?.abandon();
         if (e instanceof ActionError) {
           reject(e);
@@ -320,7 +336,6 @@ export class HttpClient {
         clearTimeout(silence);
         silence = setTimeout(() => {
           fail(new HttpConnectionError(`${request.method} ${target.origin}: no answer within ${String(this.timeout)} ms`));
-          sent.destroy();
         }, this.timeout);
       };
       const sent = (target.protocol === "https:" ? https : http).request(
@@ -342,13 +357,12 @@ export class HttpClient {
             taking = receive(target, answer);
           } catch (e) {
             fail(e);
-            answer.destroy();
             return;
           }
           if ("unread" in taking) {
             clearTimeout(silence);
             resolve({ answer, received: taking.unread });
-            answer.destroy();
+            sent.destroy();
             return;
           }
           receiver = taking;
@@ -361,7 +375,6 @@ export class HttpClient {
               run();
             } catch (e) {
               fail(e);
-              answer.destroy();
             }
           };
           heard();
@@ -383,6 +396,34 @@ export class HttpClient {
       heard();
     });
   }
+}
+
+/** The blank space around a header value (OWS of RFC 9110, 5.5), not in it. */
+const OWS = /^[ \t]+|[ \t]+$/g;
+
+/** A URL with one of them is refused: libraries remove, encode or refuse them, each its way. */
+const CONTROL = /[\x00-\x1f\x7f]/;
+
+/** A field name is a token (RFC 9110, 5.1 and 5.6.2). */
+const NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** Out of it, servers and libraries read a value each their way (RFC 9110, 5.5). */
+const VALUE = /^[\t\x20-\x7e]*$/;
+
+/** `HttpError` for a header no library sends; never with its value, which may be a secret. */
+function checkHeaders(target: URL, headers: Readonly<Record<string, string>>): void {
+  for (const [name, value] of Object.entries(headers)) {
+    if (!NAME.test(name)) {
+      throw new HttpError(`${target.origin}: ${JSON.stringify(name)} is not the name of a header`);
+    }
+    if (!VALUE.test(value)) {
+      throw new HttpError(`${target.origin}: the header ${name}: a value holds printable ASCII characters only`);
+    }
+  }
+}
+
+/** A header, whose characters are its bytes, with those out of ASCII percent-encoded. */
+function encodedBytes(header: string): string {
+  return header.replace(/[\x80-\xff]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
 function requestOf(method: string, url: string, options: RequestOptions, body: Uint8Array | undefined): Request {

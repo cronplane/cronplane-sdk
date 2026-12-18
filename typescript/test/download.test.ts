@@ -1,12 +1,12 @@
 /** A response written to a file as it arrives. */
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 import { ActionError, AllowedHosts, Egress, EgressError, HttpClient, HttpConnectionError, HttpError } from "../src/index.ts";
-import { answering, directory, ok, rejects, Server } from "./helpers.ts";
+import { answering, directory, ok, rejects, Server, TELLS_FAILURES } from "./helpers.ts";
 
 // FIPS 180-2, appendices B.1 and C.1.
 const ABC_SHA256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
@@ -58,7 +58,8 @@ test("a download is on the disk as it arrives, not held until its end", async ()
       const seen = (async () => {
         for (;;) {
           const part = files()[0];
-          if (part !== undefined && statSync(file(part)).size === sent) return part;
+          // Bun 1.2 may keep bytes it received until others come: not all of `sent` is there.
+          if (part !== undefined && statSync(file(part)).size > 0) return part;
           await Bun.sleep(1);
         }
       })();
@@ -215,3 +216,66 @@ function linkOf(fd: string): string {
     return "";
   }
 }
+
+test.each(["HTTP/1.1 200 OK\r\n", "HTTP/1.1 200 OK\r\nDate: x\r\nConte", "HTTP/1.1 200 OK\r\nA: b\r\n"])(
+  "an answer cut in its headers is no empty file: %j",
+  async (head) => {
+    writeFileSync(file(), "before");
+    await answering(head, (url) => rejects(client.download(url, file(), { maxSize: 10 }), HttpConnectionError));
+    expect([files(), readFileSync(file(), "utf8")]).toEqual([["f"], "before"]);
+  },
+);
+
+test("a download is read by the next steps, whatever their user", async () => {
+  server.routes.set("/abc", [200, {}, "abc"]);
+  const before = process.umask(0o077);
+  try {
+    await client.download(server.url("/abc"), file(), { maxSize: 10 });
+  } finally {
+    process.umask(before);
+  }
+  expect(statSync(file()).mode & 0o777).toBe(0o644);
+});
+
+test("a name of the longest length is written", async () => {
+  server.routes.set("/abc", [200, {}, "abc"]);
+  await client.download(server.url("/abc"), file("a".repeat(255)), { maxSize: 10 });
+  expect(files()).toEqual(["a".repeat(255)]);
+});
+
+test("a temporary file that stays does not hide the lost connection", async () => {
+  const impatient = new HttpClient(Egress.Any, { timeout: 300 });
+  await answering(
+    `${ok(10)}abc`,
+    async (url) => {
+      const lost = rejects(impatient.download(url, file(), { maxSize: 10 }), HttpConnectionError);
+      while (files().length === 0) await Bun.sleep(1);
+      chmodSync(folder, 0o500);
+      try {
+        await lost;
+      } finally {
+        chmodSync(folder, 0o700);
+      }
+    },
+    { silent: true },
+  );
+});
+
+test("a HEAD ends after its headers, whatever length it gives", async () => {
+  await answering("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", async (url) => {
+    const response = await new HttpClient(Egress.Any, { timeout: 2000 }).request("HEAD", url);
+    expect([response.status, response.body.length]).toEqual([200, 0]);
+  });
+});
+
+test("a head of bare line feeds is whole, or refused by the parser of Bun 1.4", async () => {
+  // RFC 9112, 2.2: a recipient may read a lone LF as the end of a line.
+  await answering("HTTP/1.1 200 OK\nContent-Length: 2\n\nok", async (url) => {
+    const read = client.get(url).then((response) => Buffer.from(response.body).toString());
+    if (TELLS_FAILURES) {
+      await rejects(read, HttpError);
+    } else {
+      expect(await read).toBe("ok");
+    }
+  });
+});

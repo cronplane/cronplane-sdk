@@ -12,6 +12,8 @@ import { SET_ELSEWHERE } from "./http-inputs.ts";
 /** The headers of the table that carry a credential, which auth: header may send. */
 const CREDENTIAL_HEADERS: ReadonlySet<string> = new Set(["authorization", "cookie"]);
 
+const AUTHS: ReadonlySet<string> = new Set(["none", "bearer", "basic", "header"]);
+
 /** The headers that carry the credential, and the values to mask in the log. */
 export interface HttpCredential {
   readonly headers: Readonly<Record<string, string>>;
@@ -27,6 +29,9 @@ export type HttpSecrets = Readonly<Record<string, string | undefined>>;
  */
 export function httpCredential(inputs: Inputs, secrets: HttpSecrets): HttpCredential {
   const auth = inputs.string("auth");
+  if (!AUTHS.has(auth)) {
+    throw new InputError(`auth: ${auth}: one of ${[...AUTHS].join(", ")}`);
+  }
   if (auth !== "header" && inputs.has("auth_header")) {
     throw new InputError(`auth_header: used with auth: header only, not auth: ${auth}`);
   }
@@ -54,7 +59,7 @@ export function httpCredential(inputs: Inputs, secrets: HttpSecrets): HttpCreden
       // Cronplane masks the secrets, not their base64 form.
       return { headers: { Authorization: `Basic ${pair}` }, toMask: [pair] };
     }
-    case "header": {
+    default: {
       if (!inputs.has("auth_header")) {
         throw new InputError("auth: header needs the input auth_header, the header that carries TOKEN");
       }
@@ -64,8 +69,6 @@ export function httpCredential(inputs: Inputs, secrets: HttpSecrets): HttpCreden
       }
       return { headers: { [name]: secret("TOKEN") }, toMask: [] };
     }
-    default:
-      throw new InputError(`auth: ${auth}: one of none, bearer, basic, header`);
   }
 }
 

@@ -44,6 +44,7 @@
       "query": {"q": "x"},
       "asked": "https://a.test/f?q=x"
     },
+    {"name": "an address that is not one is left to the client", "url": "http://[::1", "query": {"q": "x"}, "asked": "http://[::1?q=x"},
     {
       "name": "a boolean as YAML writes it",
       "url": "https://a.test/f",
@@ -109,6 +110,7 @@
       "error": "auth: digest: one of none, bearer, basic, header",
       "of": "input"
     },
+    {"name": "an unknown auth with auth_header", "inputs": {"auth": "digest", "auth_header": "X-Key"}, "secrets": {"TOKEN": "t"}, "error": "auth: digest: one of none, bearer, basic, header", "of": "input"},
     {
       "name": "bearer without its secret",
       "inputs": {"auth": "bearer"},
@@ -495,9 +497,35 @@
       "of": "secret"
     }
   ],
+  "client": {
+    "names_refused": ["", "Host ", "Authorization ", "X A", "X:", "X\n", "é", "X/Y"],
+    "names_sent": ["X-A", "x_a.b~1"],
+    "values_sent": ["a", "a b", "a\tb", "!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"],
+    "values_refused": ["a\n", "a\r\nX-B: 1", "a\rb", "\u0000", "", "é", "€", "\u001b[0m"],
+    "locations_refused": [
+      "Location: /a\r\nLocation: /b",
+      "Location: /a b",
+      "Location: /a\r\nLocation: \u00a0",
+      "Location: /a \u00a0"
+    ],
+    "redirects": [
+      {"name": "blank space at the end", "location": "/a ", "asked": "/a"},
+      {"name": "a backslash before the host", "location": "/\\{address}/z", "asked": "/z"},
+      {"name": "a backslash in the query stays", "location": "/a\\b?c\\d", "asked": "/a/b?c\\d"}
+    ],
+    "paths_refused": ["/a\u0001b", "/a\u007f", "/a\tb", "/a\nb"],
+    "targets": [
+      {"name": "a path", "path": "/é", "asked": "/%C3%A9"},
+      {"name": "a query", "path": "/a?q=é€", "asked": "/a?q=%C3%A9%E2%82%AC"},
+      {"name": "one already encoded", "path": "/%C3%A9?q=a%20b", "asked": "/%C3%A9?q=a%20b"},
+      {"name": "a space", "path": "/a b?q=c d", "asked": "/a%20b?q=c%20d"},
+      {"name": "the characters a URL encodes", "path": "/\"<>`{}^?q=\"<>'", "asked": "/%22%3C%3E%60%7B%7D%5E?q=%22%3C%3E%27"},
+      {"name": "a backslash in the path", "path": "/a\\b?q=c\\d", "asked": "/a/b?q=c\\d"}
+    ]
+  },
   "retry": {
     "now": "2026-12-09T10:00:00Z",
-    "longest_wait": 30,
+    "longest_wait": 30.5,
     "cases": [
       {
         "name": "no retry asked",
@@ -865,6 +893,44 @@
         "waits": [1],
         "status": 200
       },
+      {"name": "a date of RFC 850", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wednesday, 09-Dec-26 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [20], "status": 200},
+      {"name": "a date of asctime", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed Dec  9 10:00:20 2026"}, {"status": 200}], "attempts": 2, "waits": [20], "status": 200},
+      {"name": "a date at +0000", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:00:20 +0000"}, {"status": 200}], "attempts": 2, "waits": [20], "status": 200},
+      {"name": "a year of two digits over 50 years ahead is past", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wednesday, 09-Dec-99 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0], "status": 200},
+      {"name": "a year of two digits 50 years ahead is ahead", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wednesday, 09-Dec-76 10:00:20 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait over 999999999 s, over the timeout of 30 s"},
+      {"name": "a year of two digits 51 years ahead is past", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wednesday, 09-Dec-77 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0], "status": 200},
+      {"name": "the month Jan", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Fri, 01 Jan 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 1951200 s, over the timeout of 30 s"},
+      {"name": "the month Feb", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Mon, 01 Feb 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 4629600 s, over the timeout of 30 s"},
+      {"name": "the month Mar", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Mon, 01 Mar 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 7048800 s, over the timeout of 30 s"},
+      {"name": "the month Apr", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Thu, 01 Apr 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 9727200 s, over the timeout of 30 s"},
+      {"name": "the month May", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Sat, 01 May 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 12319200 s, over the timeout of 30 s"},
+      {"name": "the month Jun", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Tue, 01 Jun 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 14997600 s, over the timeout of 30 s"},
+      {"name": "the month Jul", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Thu, 01 Jul 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 17589600 s, over the timeout of 30 s"},
+      {"name": "the month Aug", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Sun, 01 Aug 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 20268000 s, over the timeout of 30 s"},
+      {"name": "the month Sep", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 01 Sep 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 22946400 s, over the timeout of 30 s"},
+      {"name": "the month Oct", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Fri, 01 Oct 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 25538400 s, over the timeout of 30 s"},
+      {"name": "the month Nov", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Mon, 01 Nov 2027 00:00:00 GMT"}], "attempts": 1, "waits": [], "error": "the server asks to wait 28216800 s, over the timeout of 30 s"},
+      {"name": "a date with more after it is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:00:20 GMT x"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date with more before it is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "x Wed, 09 Dec 2026 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date of RFC 850 with more after it is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wednesday, 09-Dec-26 10:00:20 GMT x"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date of RFC 850 with more before it is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "x Wednesday, 09-Dec-26 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date of asctime with more after it is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed Dec  9 10:00:20 2026 x"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date of asctime with more before it is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "x Wed Dec  9 10:00:20 2026"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date of asctime with a day of two digits", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Thu Dec 10 10:00:00 2026"}], "attempts": 1, "waits": [], "error": "the server asks to wait 86400 s, over the timeout of 30 s"},
+      {"name": "a year before 1000 is past", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 0050 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0], "status": 200},
+      {"name": "the longest wait written in seconds", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "999999999"}], "attempts": 1, "waits": [], "error": "the server asks to wait 999999999 s, over the timeout of 30 s"},
+      {"name": "one second more", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "1000000000"}], "attempts": 1, "waits": [], "error": "the server asks to wait over 999999999 s, over the timeout of 30 s"},
+      {"name": "the year 00 of two digits is 2000", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Saturday, 09-Dec-00 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0], "status": 200},
+      {"name": "the year 0 is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 0000 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "blank space around a value is left out", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "\t 5 \t"}, {"status": 200}], "attempts": 2, "waits": [5], "status": 200},
+      {"name": "another space around a value is no value", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "\u001f5"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date without a zone is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:00:20"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a date of another zone is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:00:20 +0100"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a day the month does not have is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Thu, 31 Feb 2026 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "an hour of 24 is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 24:00:00 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a minute of 60 is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 Dec 2026 10:60:00 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a month in lower case is no date", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "Wed, 09 dec 2026 10:00:20 GMT"}, {"status": 200}], "attempts": 2, "waits": [0.5], "status": 200},
+      {"name": "a long wait is written in whole seconds", "method": "GET", "times": 1, "unsafe": false, "share": 0, "answers": [{"status": 503, "retry_after": "1234567"}], "attempts": 1, "waits": [], "error": "the server asks to wait 1234567 s, over the timeout of 30 s"},
       {
         "name": "a superscript digit is no Retry-After",
         "method": "GET",
@@ -935,7 +1001,7 @@
         ],
         "attempts": 1,
         "waits": [],
-        "error": "the server asks to wait inf s, over the timeout of 30 s"
+        "error": "the server asks to wait over 999999999 s, over the timeout of 30 s"
       }
     ]
   }

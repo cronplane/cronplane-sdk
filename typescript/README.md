@@ -128,12 +128,14 @@ The inputs and secrets have fixed names, so every action that uses these functio
 | Function | Reads | Gives |
 |---|---|---|
 | `httpUrl(inputs)` | `url`, `query` | The URL with the parameters of `query` added to its own. |
-| `httpHeaders(inputs)` | `headers`, `auth_header` | The headers of the step. One that the request sets elsewhere (`Host`, `Authorization`, `Content-Length`…) is an `InputError` that names the input to use. |
+| `httpHeaders(inputs)` | `headers`, `auth_header` | The headers of the step. One that the request sets elsewhere (`Host`, `Authorization`, `Content-Length`…) is an `InputError` that says what sets it. `SET_ELSEWHERE` is the table of these headers. |
 | `httpCredential(inputs, secrets)` | `auth` (`none`, `bearer`, `basic`, `header`), `auth_header`, and the secrets `TOKEN`, `USERNAME`, `PASSWORD` | The headers that carry the credential, and the values to mask. |
 
 `HttpRetries` sends a request again after a status 429, 502, 503 or 504, or a lost connection. It waits 1 s at most, then twice as long at each attempt, up to 30 s; half of each wait is drawn at random. `Retry-After` replaces that wait; over the longest wait, the step fails at once. POST and PATCH are sent once, unless `unsafe` is set: sent twice, they can act twice.
 
 The download is written to a temporary file in the same folder, and takes its name once whole: a failure leaves no file, and a file already there stays as it was. Over `maxSize`, in bytes, it is an `HttpError`. Only a status 200 is written: for another status, `saved` is `undefined` and the body is not read. The body is written as received: a compressed body stays compressed. A refusal of the disk is an `ActionError`.
+
+A header with a name that is not valid, or with a value that is not printable ASCII, is an `HttpError` before the request. The error never shows the value. A URL is sent percent-encoded as the URL standard of WHATWG encodes it, in UTF-8; a control character in it is an `HttpError`. A redirect whose `Location` is given twice, or holds a space, is an `HttpError`. When a server gives neither the length of the body nor its end, a cut looks like the end: compare the SHA-256 of the file with a known one.
 
 ## Encryption
 

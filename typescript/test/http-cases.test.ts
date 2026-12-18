@@ -4,7 +4,9 @@ import { expect, test } from "bun:test";
 
 import {
   type Download,
+  Egress,
   EgressError,
+  HttpClient,
   HttpConnectionError,
   httpCredential,
   HttpError,
@@ -16,10 +18,10 @@ import {
   type JsonValue,
   Response,
   SecretError,
+  SET_ELSEWHERE,
 } from "../src/index.ts";
-import { SET_ELSEWHERE } from "../src/http-inputs.ts";
 import { type HttpClock, SYSTEM_CLOCK } from "../src/http-retry.ts";
-import { Case } from "./helpers.ts";
+import { answering, Case, rejects, Server } from "./helpers.ts";
 
 const CASES = Case.of("http");
 const RETRY = CASES.get("retry");
@@ -177,6 +179,13 @@ test("a download is tried again as a response is", async () => {
   expect([last.answer.status, last.attempts, clock.waits]).toEqual([200, 2, [2]]);
 });
 
+test("a wait over the longest by less than a second is written over it", async () => {
+  const clock = { ...recordingClock(), now: () => new Date("2026-12-09T10:00:00.500Z") };
+  const retries = new HttpRetries({ times: 1, longestWait: 30_000, clock });
+  const refused = retries.send("GET", () => Promise.resolve(answer(503, { "retry-after": "Wed, 09 Dec 2026 10:00:31 GMT" })));
+  await rejects(refused, /^the server asks to wait 31 s, over the timeout of 30 s$/);
+});
+
 test("the clock of the system waits and draws within its bounds", async () => {
   const before = performance.now();
   await SYSTEM_CLOCK.wait(10);
@@ -186,4 +195,108 @@ test("the clock of the system waits and draws within its bounds", async () => {
     const drawn = SYSTEM_CLOCK.draw(0.001);
     expect(drawn >= 0 && drawn <= 0.001).toBe(true);
   }
+});
+
+const CLIENT = CASES.get("client");
+/** A client that fails the test when it resolves a name. */
+const unresolved = new HttpClient(Egress.Any, { resolve: (host) => Promise.reject(new Error(`${host} is resolved`)) });
+const rows = (name: string): [string][] => CLIENT.get(name).list().map((one) => [one.text()]);
+
+test.each(rows("names_refused"))("a name that is not one of a header is refused before the send: %j", async (name) => {
+  const refused: unknown = await unresolved.get("https://a.test/s3cr3t", { [name]: "x" }).catch((e: unknown) => e);
+  expect(refused).toEqual(new HttpError(`https://a.test: ${JSON.stringify(name)} is not the name of a header`));
+});
+
+test.each(rows("values_refused"))("a value out of printable ASCII is refused without being shown: %j", async (value) => {
+  const refused: unknown = await unresolved.get("https://a.test/s3cr3t", { "X-Key": value }).catch((e: unknown) => e);
+  expect(refused).toEqual(new HttpError("https://a.test: the header X-Key: a value holds printable ASCII characters only"));
+});
+
+test("the other names and values are sent as they are", async () => {
+  const server = await Server.start();
+  try {
+    for (const [name] of rows("names_sent")) {
+      for (const [value] of rows("values_sent")) {
+        await new HttpClient(Egress.Any).get(server.url("/"), { [name]: value });
+        expect(server.seen.at(-1)?.headers[name.toLowerCase()]).toBe(value);
+      }
+    }
+  } finally {
+    await server.stop();
+  }
+});
+
+test.each(named(CLIENT.get("targets")))(
+  "a URL out of ASCII is encoded: %s",
+  async (_name, one) => {
+    const server = await Server.start();
+    try {
+      await new HttpClient(Egress.Any).get(server.url(one.get("path").text()));
+      expect(server.seen.at(-1)?.path).toBe(one.get("asked").text());
+    } finally {
+      await server.stop();
+    }
+  },
+);
+
+test.each(rows("paths_refused"))("a URL with a control character is refused without it: %j", async (path) => {
+  const server = await Server.start();
+  try {
+    const refused: unknown = await new HttpClient(Egress.Any).get(server.url(path)).catch((e: unknown) => e);
+    expect(refused).toEqual(new HttpError(`GET ${new globalThis.URL(server.url("/")).origin}: the URL holds a control character`));
+    expect(server.seen).toEqual([]);
+  } finally {
+    await server.stop();
+  }
+});
+
+test.each(CLIENT.get("locations_refused").list().map((one) => one.text()))("a redirect that gives no single URL is refused: %j", async (locations) => {
+  const head = Buffer.from(`HTTP/1.1 302 Found\r\n${locations}\r\nContent-Length: 0\r\n\r\n`, "latin1");
+  await answering(head, async (url) => {
+    await rejects(new HttpClient(Egress.Any).get(url), new HttpError(`${new globalThis.URL(url).origin}: the redirect gives no single URL`));
+  });
+});
+
+test("a tab in a redirect is left out as the URL standard does", async () => {
+  const server = await Server.start();
+  try {
+    server.routes.set("/ab", [200, {}, "there"]);
+    const head = `HTTP/1.1 302 Found\r\nLocation: ${server.url("/a")}\tb\r\nContent-Length: 0\r\n\r\n`;
+    await answering(head, async (url) => {
+      expect(Buffer.from((await new HttpClient(Egress.Any).get(url)).body).toString()).toBe("there");
+    });
+  } finally {
+    await server.stop();
+  }
+});
+
+test.each(named(CLIENT.get("redirects")))("a redirect goes where the URL standard says: %s", async (_name, one) => {
+  const server = await Server.start();
+  try {
+    const address = new globalThis.URL(server.url("/")).host;
+    server.routes.set("/start", [302, { location: one.get("location").text().replace("{address}", address) }, ""]);
+    await new HttpClient(Egress.Any).get(server.url("/start"));
+    expect(server.seen.at(-1)?.path).toBe(one.get("asked").text());
+  } finally {
+    await server.stop();
+  }
+});
+
+test("an empty Location beside another is left out", async () => {
+  const server = await Server.start();
+  try {
+    server.routes.set("/ab", [200, {}, "there"]);
+    const head = `HTTP/1.1 302 Found\r\nLocation: ${server.url("/ab")}\r\nLocation: \r\nContent-Length: 0\r\n\r\n`;
+    await answering(head, async (url) => {
+      expect(Buffer.from((await new HttpClient(Egress.Any).get(url)).body).toString()).toBe("there");
+    });
+  } finally {
+    await server.stop();
+  }
+});
+
+test("a redirect with an empty Location alone is the answer", async () => {
+  await answering("HTTP/1.1 302 Found\r\nLocation: \r\nContent-Length: 0\r\n\r\n", async (url) => {
+    expect((await new HttpClient(Egress.Any, { maxRedirects: 1 }).get(url)).status).toBe(302);
+  });
 });
