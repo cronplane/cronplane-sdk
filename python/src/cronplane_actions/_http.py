@@ -365,8 +365,11 @@ class HttpClient:
                 return context.wrap_socket(sock, server_hostname=host)
             except OSError as e:
                 sock.close()
-                # A handshake cut or without answer is the connection; a refused one is not.
-                broken = isinstance(e, ConnectionError | TimeoutError)
+                # A handshake cut, closed (close_notify included) or without answer is the
+                # connection; a refused one is not.
+                broken = isinstance(
+                    e, ConnectionError | TimeoutError | ssl.SSLEOFError | ssl.SSLZeroReturnError
+                )
                 failed = HttpConnectionError if broken else HttpError
                 raise failed(f"{host}: TLS: {e}") from e
         raise HttpConnectionError(f"{host}:{port}: no connection ({'; '.join(failures)})")

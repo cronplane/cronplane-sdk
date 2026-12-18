@@ -486,7 +486,17 @@ function withoutPath(text: string, target: URL): string {
 }
 
 /** The codes of a connection refused, lost or cut. */
-const BROKEN = new Set(["ECONNREFUSED", "ECONNRESET", "ECONNABORTED", "EPIPE", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH"]);
+const BROKEN = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  // Bun, for a TLS handshake that the server closes without an alert.
+  "ERR_SOCKET_CLOSED",
+]);
 
 /** Whether `e` is a connection refused, lost or cut: a failure an action can try again. */
 export function isConnectionFailure(e: unknown): boolean {

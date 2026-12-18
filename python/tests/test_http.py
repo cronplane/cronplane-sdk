@@ -566,8 +566,17 @@ def _tls_closed(_server: Server) -> Callable[[], object]:
     return _tls_ended(reset=False)
 
 
-def _tls_ended(*, reset: bool) -> Callable[[], object]:
-    """A request to a server that reads the TLS hello, then closes: by a reset or cleanly."""
+def _tls_close_notify(_server: Server) -> Callable[[], object]:
+    return _tls_ended(reset=False, says=CLOSE_NOTIFY)
+
+
+#: The TLS alert close_notify, at the warning level, in a TLS 1.2 record.
+CLOSE_NOTIFY = b"\x15\x03\x03\x00\x02\x01\x00"
+
+
+def _tls_ended(*, reset: bool, says: bytes = b"") -> Callable[[], object]:
+    """A request to a server that reads the TLS hello, sends `says`, then closes: by a reset
+    or cleanly."""
 
     def request() -> object:
         listener = socket.create_server(("127.0.0.1", 0))
@@ -575,6 +584,7 @@ def _tls_ended(*, reset: bool) -> Callable[[], object]:
         def cut() -> None:
             connection, _ = listener.accept()
             connection.recv(65536)
+            connection.sendall(says)
             if reset:
                 # No lingering: closing sends a reset.
                 connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
@@ -656,6 +666,7 @@ FAILURES: dict[str, Callable[[Server], Callable[[], object]]] = {
     "TLS without answer": _tls_without_answer,
     "TLS cut": _tls_cut,
     "TLS closed": _tls_closed,
+    "TLS close_notify": _tls_close_notify,
     "over the limit": _over_limit,
     "download over the limit": _download(b"HTTP/1.1 200 OK\r\n\r\n0123456789A"),
     "download announced over the limit": _download(OK % 11),
@@ -697,6 +708,8 @@ CONNECTION_FAILURES = {
     "no connection",
     "TLS without answer",
     "TLS cut",
+    "TLS closed",
+    "TLS close_notify",
     "download cut",
 }
 

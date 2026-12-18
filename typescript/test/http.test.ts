@@ -524,6 +524,14 @@ describe("errors", () => {
       const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
       return client.get(`https://api.test:${String(port)}${SECRET_PATH}`);
     },
+    "TLS close_notify": async () => {
+      // The TLS alert close_notify, at the warning level, in a TLS 1.2 record.
+      const closeNotify = Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x01, 0x00]);
+      const [tcp, port] = await tcpServer((socket) => socket.once("data", () => socket.end(closeNotify)));
+      closing.push(tcp);
+      const client = new HttpClient(Egress.Any, { resolve: resolver({ "api.test": ["127.0.0.1"] }) });
+      return client.get(`https://api.test:${String(port)}${SECRET_PATH}`);
+    },
     "TLS name mismatch": async () => {
       const tls = await tlsServer("DNS:other.test", () => undefined);
       ending.push(tls.close);
@@ -616,7 +624,8 @@ describe("errors", () => {
     "closed without answer",
     "no answer in time",
     "TLS without answer",
-    ...(OLDER_BUN ? ["TLS"] : ["TLS cut"]),
+    "TLS close_notify",
+    ...(OLDER_BUN ? ["TLS"] : ["TLS cut", "TLS closed"]),
   ]);
 
   test.each(Object.keys(failures))("only a failure of the connection is a connection error: %s", async (name) => {
