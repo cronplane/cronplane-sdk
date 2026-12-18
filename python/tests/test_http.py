@@ -25,6 +25,7 @@ from cronplane_actions import (
     HttpClient,
     HttpConnectionError,
     HttpError,
+    Response,
     is_public,
 )
 from cronplane_actions._http import IpAddress, Request, follow_redirect, origin
@@ -214,6 +215,20 @@ def test_a_response_that_is_not_json_says_so(server: Server) -> None:
         HttpClient(Egress.ANY).get(server.url("/text")).json()
 
 
+def test_a_header_line_too_long_fails_without_being_tried_again() -> None:
+    long_header = b"HTTP/1.1 200 OK\r\nX-Long: " + b"a" * 70_000 + b"\r\n\r\n"
+    with answering(long_header) as url, pytest.raises(HttpError) as failed:
+        HttpClient(Egress.ANY).get(url)
+    assert not isinstance(failed.value, HttpConnectionError)
+    assert "header line" in str(failed.value)
+
+
+def test_a_json_too_deep_to_read_is_not_json() -> None:
+    nested = b"[" * 200_000 + b"]" * 200_000
+    with pytest.raises(HttpError, match=re.escape("http://api.test: the response is not JSON: ")):
+        Response(200, {}, nested, "http://api.test/").json()
+
+
 def test_a_post_sends_its_body(server: Server) -> None:
     server.routes["/raw"] = (201, {}, b"")
     response = HttpClient(Egress.ANY).post(server.url("/raw"), b"payload", headers={"x-a": "1"})
@@ -232,7 +247,7 @@ def test_a_post_sends_its_body(server: Server) -> None:
         ("https://user:pass@example.com/", "credentials in the URL"),
         ("https://:pass@example.com/", "credentials in the URL"),
         ("https://user@example.com/", "credentials in the URL"),
-        ("http://example.com:99999/", "out of range"),
+        ("http://example.com:99999/", "the port is not a number from 0 to 65535"),
     ],
 )
 def test_an_unusable_url_is_refused_before_resolving(url: str, message: str) -> None:
@@ -597,6 +612,16 @@ def _to_http(server: Server) -> Callable[[], object]:
     return lambda: follow_redirect(request, server.url(SECRET_PATH), 302)
 
 
+def _answer(answer: bytes) -> Callable[[Server], Callable[[], object]]:
+    """A request to a server that gives `answer`."""
+
+    def request() -> object:
+        with answering(answer) as url:
+            return HttpClient(Egress.ANY).get(f"{url}{SECRET_PATH.removeprefix('/')}")
+
+    return lambda _server: request
+
+
 def _redirect_to(location: str) -> Callable[[Server], Callable[[], object]]:
     request = Request("GET", f"https://api.test{SECRET_PATH}", {}, None)
     return lambda _server: lambda: follow_redirect(request, location, 302)
@@ -640,6 +665,9 @@ FAILURES: dict[str, Callable[[Server], Callable[[], object]]] = {
     "https to http": _to_http,
     "redirect to a port out of range": _redirect_to(f"http://other.test:99999{SECRET_PATH}"),
     "redirect to a port not a number": _redirect_to(f"http://other.test:abc{SECRET_PATH}"),
+    "redirect to a port that is a secret": _redirect_to("http://other.test:s3cr3t/"),
+    "port that is a secret": _get(HttpClient(Egress.ANY), "http://api.test:s3cr3t/"),
+    "not HTTP": _answer(b"GET /s3cr3t is not for me\r\n\r\n"),
     "port out of range": _get(HttpClient(Egress.ANY), f"http://api.test:99999{SECRET_PATH}"),
     "not http": _get(HttpClient(Egress.ANY), f"ftp://api.test{SECRET_PATH}"),
     "no host": _get(HttpClient(Egress.ANY), f"http://{SECRET_PATH}"),

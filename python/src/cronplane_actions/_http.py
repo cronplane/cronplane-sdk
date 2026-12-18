@@ -134,7 +134,8 @@ class Response:
     def json(self) -> JsonValue:
         try:
             return parse(self.body)
-        except ValueError as e:
+        # json reads a nested value by recursion.
+        except (ValueError, RecursionError) as e:
             raise HttpError(f"{origin(urlsplit(self.url))}: the response is not JSON: {e}") from e
 
 
@@ -336,8 +337,14 @@ class HttpClient:
                 return answer, receive(answer, parts)
         except (OSError, http.client.HTTPException) as e:
             broken = (ConnectionError, TimeoutError, http.client.IncompleteRead)
-            failed = HttpConnectionError if isinstance(e, broken) else HttpError
-            raise failed(f"{request.method} {origin(parts)}: {e}") from e
+            if isinstance(e, broken):
+                raise HttpConnectionError(f"{request.method} {origin(parts)}: {e}") from e
+            if isinstance(e, http.client.BadStatusLine | http.client.UnknownProtocol):
+                # Their message quotes what the server sent, which may repeat the path.
+                raise HttpError(
+                    f"{request.method} {origin(parts)}: the answer is not HTTP"
+                ) from None
+            raise HttpError(f"{request.method} {origin(parts)}: {e}") from e
         finally:
             connection.close()
 
@@ -508,8 +515,9 @@ def origin(parts: SplitResult) -> str:
 def _port(parts: SplitResult) -> int:
     try:
         port = parts.port
-    except ValueError as e:
-        raise HttpError(f"{parts.hostname}: {e}") from e
+    except ValueError:
+        # Its message quotes the port, which may be a secret typed in the wrong place.
+        raise HttpError(f"{parts.hostname}: the port is not a number from 0 to 65535") from None
     return _default_port(parts.scheme) if port is None else port
 
 
