@@ -49,6 +49,7 @@ from ._mapping_tree import (
 from ._network import AllowedHosts
 from ._resolution import DocumentElement, DocumentFile, Rejection, Resolution, ResolutionError
 from ._s3 import S3Bucket, S3Client, S3Object
+from ._s3_inputs import s3_client
 from ._s3_signing import S3Credentials
 from ._schema import Problem, RecordSchema
 from ._smtp import Attachment, SentMessage, SmtpClient
@@ -127,4 +128,5 @@ __all__ = [
     "http_headers",
     "http_url",
     "is_public",
+    "s3_client",
 ]

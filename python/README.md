@@ -53,6 +53,9 @@ for found in s3.objects("dumps/"):
 - Requests are signed with AWS Signature Version 4 and go through `action.http`: list `bucket.host` in `network.allow` of the step.
 - Without an endpoint, the bucket is one of AWS. With one, the bucket is the first part of the path.
 - `upload` sends a file larger than 16 MiB in parts, one part in memory at a time. It cancels the upload after a failure. A step that is killed leaves its parts in the bucket: add a lifecycle rule that removes incomplete uploads.
+- In an action, `s3_client(action)` builds the client from the inputs `bucket`, `region`, `endpoint`, `retries` and `timeout`, and from the secrets `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY` and `SESSION_TOKEN`.
+- Each request is sent again after 429, 500, 502, 503, 504 or a lost connection, within the attempts given. A lost answer of the last request of an upload in parts can fail a step whose object is written.
+- No redirect is followed, and a write or a read answered without `ETag` fails: check the region and the endpoint.
 - A refusal raises `S3Error`, with the `status` and the S3 error `code`.
 
 ## Streams
