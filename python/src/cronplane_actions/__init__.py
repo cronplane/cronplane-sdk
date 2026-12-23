@@ -19,6 +19,7 @@ from ._errors import (
     InputError,
     OutputError,
     RejectedError,
+    S3Error,
     SchemaError,
     SecretError,
     SmtpError,
@@ -47,6 +48,7 @@ from ._mapping_tree import (
 )
 from ._network import AllowedHosts
 from ._resolution import DocumentElement, DocumentFile, Rejection, Resolution, ResolutionError
+from ._s3 import S3Bucket, S3Client, S3Object
 from ._s3_signing import S3Credentials
 from ._schema import Problem, RecordSchema
 from ._smtp import Attachment, SentMessage, SmtpClient
@@ -100,7 +102,11 @@ __all__ = [
     "Resolution",
     "ResolutionError",
     "Response",
+    "S3Bucket",
+    "S3Client",
     "S3Credentials",
+    "S3Error",
+    "S3Object",
     "SavedFile",
     "Scalar",
     "SchemaError",

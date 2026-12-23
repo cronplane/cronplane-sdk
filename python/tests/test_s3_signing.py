@@ -49,8 +49,31 @@ def authorization(signed: str, signature: str) -> str:
             "http://127.0.0.1:9000/b/test.txt",
             "a6eda55124a918e0750e353fbebc9babed24d949603920def6af8f9a32283f05",
         ),
+        (
+            "GET",
+            "http://[::1]:9000/b/test.txt",
+            "ea61874dd1ede400fb15bc7e17b6b153631c58853a9b70d01ad79902fb94891c",
+        ),
+        (
+            "GET",
+            "https://examplebucket.s3.eu-west-3.amazonaws.com:443/test.txt",
+            "73b3b21c58979e5a50ac1179722695243915a1ab42d7989662d73dd67edeb7da",
+        ),
+        (
+            "GET",
+            "http://minio:80/data/k",
+            "aeb36e26dc3468da4e494082db75dfc119c9fc64db02afdcabc503337c3194a3",
+        ),
     ],
-    ids=["an object", "sorted parameters", "a parameter without value", "a port in the host"],
+    ids=[
+        "an object",
+        "sorted parameters",
+        "a parameter without value",
+        "a port in the host",
+        "an IPv6 address",
+        "the default port written",
+        "the default port of http written",
+    ],
 )
 def test_signs_a_request_without_body(method: str, url: str, signature: str) -> None:
     headers = signed_headers(method, url, {}, EMPTY, KEYS, "eu-west-3", AT)

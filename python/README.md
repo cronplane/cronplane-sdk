@@ -27,10 +27,33 @@ action.outputs.set("count", len(hosts))
 | `action.mask(value)` | Hides a value the step gets while it runs (a token, a password it makes) in its log, error and output (`$CRONPLANE_MASK`). Call it before the value can be printed. Values shorter than 3 characters and encoded forms (base64, URL) are not masked. |
 | `action.needed()`, `action.trigger()` | The outputs of the steps it needs; what started the run (`needs_trigger: true`). |
 | `action.http` | An HTTP/1.1 client: `get`, `post`, `post_json`, `request`, and `download` to write a response to a file. |
+| `S3Bucket`, `S3Client` | A client of any S3-compatible service: see [S3](#s3). |
 | `action.smtp` | An SMTP client: `send` one message, text and optional HTML. |
 | `action.streams.writer(stream, schema, …)`, `.reader(name)` | The streams of records the action produces and consumes (`streams:` of `action.yaml`). |
 | `action.state` | Where the step starts again at its next run (`state: true`): `get`, `set`, `stream`, `set_stream`. |
 | `action.network.resolve(host, port)` | The checked addresses of a host, for a connection the HTTP client does not make (a database). |
+
+## S3
+
+```python
+# None is AWS; else an endpoint, such as "https://s3.fr-par.scw.cloud".
+bucket = S3Bucket.parse("backups", "eu-west-3", None)
+s3 = S3Client(
+    action.http,
+    bucket,
+    S3Credentials(action.secret("ACCESS_KEY_ID"), action.secret("SECRET_ACCESS_KEY")),
+    HttpRetries(3, longest_wait=60),
+)
+
+s3.upload("dumps/base.sql.gz", Path("base.sql.gz"))
+for found in s3.objects("dumps/"):
+    s3.download(found.key, Path("latest"), max_size=1 << 30)
+```
+
+- Requests are signed with AWS Signature Version 4 and go through `action.http`: list `bucket.host` in `network.allow` of the step.
+- Without an endpoint, the bucket is one of AWS. With one, the bucket is the first part of the path.
+- `upload` sends a file larger than 16 MiB in parts, one part in memory at a time. It cancels the upload after a failure. A step that is killed leaves its parts in the bucket: add a lifecycle rule that removes incomplete uploads.
+- A refusal raises `S3Error`, with the `status` and the S3 error `code`.
 
 ## Streams
 

@@ -286,6 +286,8 @@ class HttpClient:
                 )
             # http.client reads each byte of a header as a character.
             current = follow_redirect(current, _encoded(location.encode("latin-1")), answer.status)
+        if not self.max_redirects:
+            raise HttpError(f"{origin(urlsplit(first.url))}: a redirect, which is not followed")
         raise HttpError(f"{origin(urlsplit(first.url))}: more than {self.max_redirects} redirects")
 
     def _read(self, answer: http.client.HTTPResponse, parts: SplitResult) -> bytes:

@@ -91,7 +91,8 @@ class HttpAttempts(Generic[_Answer]):
 
 @dataclass(frozen=True)
 class HttpRetries:
-    """Sends a request again after 429, 502, 503, 504 or a lost connection."""
+    """Sends a request again after 429, 502, 503, 504, a status of `also`, or a lost
+    connection."""
 
     #: The attempts after the first.
     times: int
@@ -100,6 +101,8 @@ class HttpRetries:
     #: Also sends POST and PATCH again.
     unsafe: bool = False
     clock: HttpClock = field(default_factory=SystemClock, repr=False)
+    #: Statuses tried again beside 429, 502, 503 and 504.
+    also: frozenset[int] = frozenset()
 
     def send(self, method: str, attempt: Callable[[], _Answer]) -> HttpAttempts[_Answer]:
         """The last answer of `attempt`, which sends a request of `method` once."""
@@ -109,7 +112,7 @@ class HttpRetries:
         for again in range(times):
             asked = None
             if not isinstance(outcome, HttpConnectionError):
-                if outcome.status not in AGAIN:
+                if outcome.status not in AGAIN | self.also:
                     break
                 asked = _retry_after(outcome, self.clock.now())
             # Equal jitter: half of the doubled delay, plus a draw up to the other half.

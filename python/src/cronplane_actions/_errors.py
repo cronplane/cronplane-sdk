@@ -57,6 +57,17 @@ class HttpConnectionError(HttpError):
     does not resolve. The only HTTP failure an action can try again."""
 
 
+class S3Error(HttpError):
+    """An S3 service refused a request, or its answer cannot be read."""
+
+    def __init__(self, message: str, status: int = 0, code: str = "") -> None:
+        super().__init__(message)
+        #: The HTTP status of the refusal; 0 when the answer cannot be read.
+        self.status = status
+        #: The S3 error code (`NoSuchKey`); empty when the answer gives none.
+        self.code = code
+
+
 class SchemaError(ActionError):
     """The schema of a stream's records is not one the libraries for actions read."""
 
