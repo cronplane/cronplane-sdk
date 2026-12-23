@@ -47,6 +47,7 @@ from ._mapping_tree import (
 )
 from ._network import AllowedHosts
 from ._resolution import DocumentElement, DocumentFile, Rejection, Resolution, ResolutionError
+from ._s3_signing import S3Credentials
 from ._schema import Problem, RecordSchema
 from ._smtp import Attachment, SentMessage, SmtpClient
 from ._state import MAX_STATE_BYTES, State
@@ -99,6 +100,7 @@ __all__ = [
     "Resolution",
     "ResolutionError",
     "Response",
+    "S3Credentials",
     "SavedFile",
     "Scalar",
     "SchemaError",
